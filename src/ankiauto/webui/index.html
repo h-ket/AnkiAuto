@@ -1,0 +1,390 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="ankiauto-token" content="__ANKIAUTO_TOKEN__">
+  <meta name="ankiauto-web-version" content="__ANKIAUTO_WEB_VERSION__">
+  <meta name="ankiauto-core-version" content="__ANKIAUTO_CORE_VERSION__">
+  <meta name="ankiauto-api-version" content="__ANKIAUTO_API_VERSION__">
+  <title>AnkiAuto · 本地工作台</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <div class="page-glow" aria-hidden="true"></div>
+
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 48 48" fill="none">
+          <rect x="9" y="7" width="26" height="32" rx="5" fill="#ffffff" fill-opacity=".22" transform="rotate(-9 9 7)"/>
+          <rect x="13" y="9" width="26" height="32" rx="5" fill="#ffffff"/>
+          <path d="M19 19h14M19 25h10M19 31h7" stroke="#2563eb" stroke-width="2.6" stroke-linecap="round"/>
+          <circle cx="34" cy="34" r="7" fill="#f59e0b"/>
+          <path d="m31 34 2.1 2.2 4-4.4" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </div>
+      <div class="brand-text">
+        <h1>AnkiAuto <span>本地工作台</span></h1>
+        <p>把讲义和笔记，变成可导入 Anki 的卡片</p>
+      </div>
+    </div>
+    <div class="top-status">
+      <button id="modelConfigBtn" class="model-config-btn" type="button" title="配置模型服务、模型名、地址、温度和并发">
+        <span aria-hidden="true">⚙</span> 模型配置
+      </button>
+      <span class="pill pill-local"><span class="pulse-dot"></span>仅本机</span>
+      <span class="pill pill-model" id="headerModel">正在读取配置…</span>
+    </div>
+  </header>
+
+  <main class="page">
+    <div id="banner" class="banner hidden" role="alert"></div>
+
+    <div class="workspace">
+      <!-- 01 材料 -->
+      <section class="card upload-card">
+        <div class="card-head">
+          <span class="step">01</span>
+          <div>
+            <h2>选择材料</h2>
+            <p>笔记、讲义、教材节选；一次可选多个文件</p>
+          </div>
+        </div>
+
+        <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="选择或拖入笔记文件">
+          <input id="fileInput" type="file" multiple hidden accept=".md,.markdown,.txt,.org,.rst,.pdf,.docx,.pptx,.xlsx,.epub,.html,.htm,.rtf">
+          <div class="dropzone-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5"/>
+              <path d="M4 15v3.2A1.8 1.8 0 0 0 5.8 20h12.4a1.8 1.8 0 0 0 1.8-1.8V15"/>
+            </svg>
+          </div>
+          <div class="dz-main">拖拽文件到这里，或 <span class="link">点击选择文件</span></div>
+          <div class="dz-sub" id="dzSub">支持 Markdown / TXT / PDF；DOCX、PPTX 等需安装 markitdown · 单个文件 ≤ 50 MB</div>
+        </div>
+
+        <div class="source-row">
+          <button id="zoteroOpenBtn" class="zotero-btn" type="button">
+            <span class="zotero-mark" aria-hidden="true">Z</span>
+            <span class="zotero-btn-text">从 Zotero 导入文件</span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg>
+          </button>
+          <span class="source-hint">连接本机 Zotero 文库，直接选用条目的 PDF / EPUB 等附件（只读）</span>
+        </div>
+
+        <div id="samplesRow" class="samples hidden">
+          <span>没有现成材料？试试内置示例</span>
+          <div id="sampleButtons" class="sample-buttons"></div>
+        </div>
+
+        <ul id="fileList" class="file-list" aria-live="polite"></ul>
+      </section>
+
+      <!-- 02 设置 -->
+      <section class="card settings-card">
+        <div class="card-head">
+          <span class="step">02</span>
+          <div>
+            <h2>生成设置</h2>
+            <p>选择科目规则，其余交给 AnkiAuto</p>
+          </div>
+        </div>
+
+        <div class="field-label">科目规则 <span class="hint">决定卡片类型与校验规则</span></div>
+        <div id="profileGrid" class="profile-grid" role="radiogroup" aria-label="科目规则"></div>
+
+        <div class="form-grid">
+          <label class="field">
+            <span>牌组名称 <small>可选</small></span>
+            <input id="deckInput" type="text" maxlength="120" autocomplete="off" placeholder="留空则按「文件名·科目」命名">
+          </label>
+          <label class="field">
+            <span>输出格式</span>
+            <select id="formatSelect">
+              <option value="apkg">.apkg · 直接导入 Anki</option>
+              <option value="csv">.csv · 表格审阅</option>
+              <option value="both">两者都要</option>
+            </select>
+          </label>
+        </div>
+
+        <details class="advanced" id="advancedBox">
+          <summary>
+            <span>高级选项</span>
+            <span class="adv-hint" id="advancedHint">分块 3000 字 · 处理全部</span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+          </summary>
+          <div class="advanced-body">
+            <div class="form-grid three">
+              <label class="field">
+                <span>分块大小 <small>字符 / 块</small></span>
+                <input id="chunkSizeInput" type="number" min="200" max="20000" step="100" inputmode="numeric">
+              </label>
+              <label class="field">
+                <span>最多处理 <small>块，留空为全部</small></span>
+                <input id="limitInput" type="number" min="1" max="10000" step="1" inputmode="numeric" placeholder="全部">
+              </label>
+              <label class="field">
+                <span>并发分块 <small>1–8，默认 3</small></span>
+                <input id="concurrencyInput" type="number" min="1" max="8" step="1" inputmode="numeric">
+              </label>
+            </div>
+            <div class="check-row">
+              <label class="check">
+                <input id="mockCheck" type="checkbox">
+                <span class="check-ui" aria-hidden="true"></span>
+                <span class="check-text"><b>离线演示</b><small>不调用模型、不花额度，用本地假数据走通流程</small></span>
+              </label>
+              <label class="check">
+                <input id="noCacheCheck" type="checkbox">
+                <span class="check-ui" aria-hidden="true"></span>
+                <span class="check-text"><b>忽略缓存</b><small>强制重新请求模型，默认相同内容命中缓存不再扣费</small></span>
+              </label>
+            </div>
+          </div>
+        </details>
+
+        <div id="keyNote" class="key-note"></div>
+
+        <div class="actions">
+          <button id="previewBtn" type="button" class="btn btn-ghost" disabled>
+            <span class="btn-spin" aria-hidden="true"></span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="2.8"/></svg>
+            <span id="previewBtnLabel">预览切块</span>
+          </button>
+          <button id="buildBtn" type="button" class="btn btn-primary" disabled>
+            <span class="btn-spin" aria-hidden="true"></span>
+            <span id="buildBtnLabel">生成 Anki 卡片</span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg>
+          </button>
+        </div>
+        <p class="footnote">真实生成会调用当前配置的模型并消耗额度；上传的笔记只保存在本机临时目录，服务停止后清除。</p>
+      </section>
+    </div>
+
+    <!-- 预览 -->
+    <section id="previewPanel" class="card panel hidden" aria-live="polite">
+      <div class="panel-head">
+        <div class="panel-heading">
+          <span class="panel-icon icon-blue" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5h16M4 12h16M4 18.5h10"/></svg>
+          </span>
+          <div>
+            <h2>切块预览</h2>
+            <p id="previewSummary"></p>
+          </div>
+        </div>
+        <button id="previewCloseBtn" class="icon-btn" type="button" aria-label="关闭预览">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18"/></svg>
+        </button>
+      </div>
+      <div id="previewList" class="chunk-list"></div>
+    </section>
+
+    <!-- 进度 -->
+    <section id="progressPanel" class="card panel hidden" aria-live="polite">
+      <div class="panel-head">
+        <div class="panel-heading">
+          <span id="progressIcon" class="panel-icon icon-blue" aria-hidden="true"></span>
+          <div>
+            <h2 id="progressTitle">正在准备…</h2>
+            <p id="progressSubtitle"></p>
+          </div>
+        </div>
+        <div class="progress-side">
+          <span id="progressElapsed" class="elapsed">0.0s</span>
+        </div>
+      </div>
+      <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progressTrack">
+        <div id="progressBar" class="progress-bar"></div>
+      </div>
+      <div class="progress-meta">
+        <span id="progressCount">0 / 0 块</span>
+        <span id="progressNote"></span>
+      </div>
+      <div id="progressControls" class="progress-controls hidden">
+        <button id="pauseJobBtn" class="btn btn-ghost btn-small" type="button">暂停生成</button>
+        <button id="resumeJobBtn" class="btn btn-resume btn-small hidden" type="button">继续生成</button>
+        <span class="progress-controls-hint">暂停后，已发出的模型请求会先收尾，不再发起新请求；继续时从剩余分块接着跑。</span>
+      </div>
+      <div id="progressError" class="alert-inline hidden" role="alert"></div>
+      <div id="chunkProgressList" class="chunk-list"></div>
+    </section>
+
+    <!-- 结果 -->
+    <section id="resultsPanel" class="card results hidden" aria-live="polite">
+      <div class="results-head">
+        <div class="results-title-wrap">
+          <span id="resultBadge" class="status-badge"></span>
+          <div>
+            <h2 id="resultTitle"></h2>
+            <p id="resultSubtitle"></p>
+          </div>
+        </div>
+        <div id="resultActions" class="result-actions"></div>
+      </div>
+
+      <div id="statGrid" class="stat-grid"></div>
+      <div id="dropWarning" class="alert-inline hidden"></div>
+
+      <div id="auditPanel" class="audit-panel hidden" aria-live="polite">
+        <div class="audit-head">
+          <span id="auditIcon" class="panel-icon icon-blue" aria-hidden="true">?</span>
+          <div class="audit-heading">
+            <h3 id="auditTitle">二次校验 / 调整</h3>
+            <p id="auditSubtitle"></p>
+          </div>
+        </div>
+        <div id="auditProgress" class="audit-progress hidden">
+          <div class="progress-track" id="auditProgressTrack" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+            <div id="auditProgressBar" class="progress-bar"></div>
+          </div>
+          <div class="progress-meta">
+            <span id="auditProgressCount"></span>
+            <span id="auditProgressNote"></span>
+          </div>
+        </div>
+        <div id="auditSummary" class="audit-summary"></div>
+        <div id="auditError" class="alert-inline hidden" role="alert"></div>
+        <div id="auditList" class="audit-list"></div>
+      </div>
+
+      <div class="result-tabs" role="tablist">
+        <button class="tab active" type="button" role="tab" data-tab="cards" id="tabCards">卡片 <span id="tabCardsCount" class="tab-count">0</span></button>
+        <button class="tab" type="button" role="tab" data-tab="dropped" id="tabDropped">被丢弃 <span id="tabDroppedCount" class="tab-count">0</span></button>
+        <button class="tab hidden" type="button" role="tab" data-tab="map" id="tabMap">学习地图 <span id="tabMapCount" class="tab-count">0</span></button>
+      </div>
+
+      <div id="cardsView" class="tab-view">
+        <div id="cardTools" class="card-tools hidden">
+          <div class="search-box">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-3.6-3.6"/></svg>
+            <input id="cardSearch" type="search" placeholder="搜索卡片内容、标签或来源…" autocomplete="off">
+          </div>
+          <div id="kindFilters" class="kind-filters"></div>
+        </div>
+        <div id="cardList" class="review-list"></div>
+      </div>
+
+      <div id="droppedView" class="tab-view hidden">
+        <div id="droppedList" class="dropped-list"></div>
+      </div>
+
+      <div id="mapView" class="tab-view hidden">
+        <div class="map-intro">中间学习地图：查看本节筛选出的知识点、价值判断、卡型理由和原文依据。它不是 Anki 卡片，不会导入牌组；卡片内容仍以下载的 <code>.apkg</code> / <code>.csv</code> 为准。</div>
+        <div id="knowledgeMap" class="knowledge-map"></div>
+      </div>
+
+      <p class="results-footnote">导入 Anki：下载 <code>.apkg</code> 后双击，或打开 Anki →「文件」→「导入」选择下载的文件。导入后建议快速过一遍卡片。</p>
+    </section>
+
+    <footer class="footer">
+      <span>AnkiAuto <span id="versionLabel"></span></span>
+      <span class="dot-sep">·</span>
+      <span>零依赖本地工作台</span>
+      <span class="dot-sep">·</span>
+      <span>密钥只保存在服务端，不会发送到浏览器</span>
+    </footer>
+  </main>
+
+  <!-- 模型配置弹窗 -->
+  <div id="modelConfigModal" class="modal-backdrop hidden">
+    <div class="modal config-modal" role="dialog" aria-modal="true" aria-labelledby="modelConfigTitle">
+      <div class="config-modal-head">
+        <div>
+          <h2 id="modelConfigTitle">模型配置</h2>
+          <p>选择模型服务与生成参数。API 密钥只在服务端使用，不会发送到页面或保存到配置文件。</p>
+        </div>
+        <button id="modelConfigCloseBtn" class="icon-btn" type="button" aria-label="关闭模型配置">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18"/></svg>
+        </button>
+      </div>
+      <form id="modelConfigForm" class="config-form">
+        <div class="config-grid">
+          <label class="field">
+            <span>模型服务商</span>
+            <select id="configProvider"></select>
+          </label>
+          <label class="field">
+            <span>模型 ID</span>
+            <input id="configModel" type="text" maxlength="160" autocomplete="off" spellcheck="false" placeholder="例如 deepseek-v4.1-flash">
+          </label>
+          <label class="field config-span">
+            <span>API Base URL</span>
+            <input id="configBaseUrl" type="url" maxlength="500" autocomplete="off" spellcheck="false" placeholder="https://…/v1">
+          </label>
+          <label class="field">
+            <span>Temperature <small>0–2，越低越稳定</small></span>
+            <input id="configTemperature" type="number" min="0" max="2" step="0.05" inputmode="decimal">
+          </label>
+          <label class="field">
+            <span>请求超时 <small>秒，10–600</small></span>
+            <input id="configTimeout" type="number" min="10" max="600" step="1" inputmode="numeric">
+          </label>
+          <label class="field">
+            <span>并发分块 <small>1–8，默认 3</small></span>
+            <input id="configConcurrency" type="number" min="1" max="8" step="1" inputmode="numeric">
+          </label>
+        </div>
+        <div id="configKeyStatus" class="config-key-status"></div>
+        <p class="config-hint">保存会更新项目根目录的 <code>ankiauto.toml</code>，下个任务生效。密钥仍需通过 <code>ankiauto-key.cmd set</code> 保存，或由环境变量提供；这里不接收、不显示密钥。</p>
+      </form>
+      <div class="config-modal-foot">
+        <span id="configSaveNote" class="config-save-note"></span>
+        <div class="config-foot-actions">
+          <button id="configCancelBtn" class="btn btn-ghost btn-small" type="button">取消</button>
+          <button id="configSaveBtn" class="btn btn-primary btn-small" type="button">保存配置</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Zotero 导入弹窗 -->
+  <div id="zoteroModal" class="modal-backdrop hidden">
+    <div class="modal zotero-modal" role="dialog" aria-modal="true" aria-labelledby="zoteroTitle">
+      <div class="zotero-modal-head">
+        <div class="zotero-brand">
+          <span class="zotero-logo" aria-hidden="true">Z</span>
+          <div>
+            <h2 id="zoteroTitle">从 Zotero 导入</h2>
+            <p>选取文库条目的附件，导入后与本地文件一样参与预览和生成</p>
+          </div>
+        </div>
+        <button id="zoteroCloseBtn" class="icon-btn" type="button" aria-label="关闭 Zotero 导入">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18"/></svg>
+        </button>
+      </div>
+      <div id="zoteroStatus" class="zotero-status"></div>
+      <div id="zoteroBrowser" class="zotero-browser hidden">
+        <div class="zotero-toolbar">
+          <div class="search-box zotero-search">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-3.6-3.6"/></svg>
+            <input id="zoteroSearchInput" type="search" placeholder="搜索标题、作者或年份…" autocomplete="off" aria-label="搜索 Zotero 文库">
+          </div>
+          <button id="zoteroRefreshBtn" class="btn-soft" type="button">刷新</button>
+        </div>
+        <div id="zoteroList" class="zotero-list" aria-live="polite"></div>
+        <div id="zoteroMoreRow" class="zotero-more hidden">
+          <button id="zoteroMoreBtn" class="btn-soft" type="button">加载更多</button>
+        </div>
+      </div>
+      <div id="zoteroMessage" class="zotero-message hidden" role="alert"></div>
+      <div class="zotero-modal-foot">
+        <span id="zoteroSelection" class="zotero-selection">请选择要导入的附件</span>
+        <div class="zotero-foot-actions">
+          <button id="zoteroCancelBtn" class="btn btn-ghost btn-small" type="button">取消</button>
+          <button id="zoteroImportBtn" class="btn btn-zotero-primary btn-small" type="button" disabled>
+            <span class="btn-spin" aria-hidden="true"></span>
+            <span id="zoteroImportLabel">导入所选</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+  <script src="/static/app.js" defer></script>
+</body>
+</html>

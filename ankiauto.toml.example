@@ -1,0 +1,13 @@
+# 复制成 ankiauto.toml 放在项目根目录即可覆盖默认配置。
+# API key 不要写在这里，用环境变量 ANKIAUTO_API_KEY。
+# OpenCode Go 用户把 provider 改成 "opencode-go"、model 改成 "deepseek-v4.1-flash"；
+# 该预设的 base_url 已内置，可省略。
+
+provider = "deepseek"
+model = "deepseek-chat"
+base_url = "https://api.deepseek.com/v1"
+chunk_size = 3000
+temperature = 0.2
+timeout = 180
+max_retries = 3
+concurrency = 3
