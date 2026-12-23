@@ -1,10 +1,10 @@
 # Changelog
 
 All notable changes to AnkiAuto are recorded here as a personal project history.
-CLI and Web have independent version lines; both currently stand at `0.2.0`
-while sharing Core `0.2.0`. These version entries do not imply a GitHub Release.
+The repository, CLI, and Web share one product version. This entry is a source
+snapshot record and does not imply a GitHub Release or tag.
 
-## AnkiAuto Web 0.2.0 / AnkiAuto CLI 0.2.0 / Core 0.2.0 — 2026-12-23
+## AnkiAuto v0.2.0 — 2026-12-23
 
 ### Added
 
@@ -24,8 +24,9 @@ while sharing Core `0.2.0`. These version entries do not imply a GitHub Release.
   and cooperative pause/resume controls with live progress.
 - Automatic content retry and smaller-chunk fallback for malformed/truncated
   model responses; manual retry of failed chunks.
-- Explicit CLI/Web/Core/API version identifiers and version documentation,
-  MIT project license, and bundled pypdf BSD-3 notice.
+- One product version shared by CLI and Web, explicit compatibility identifiers
+  for Web API (`1`) and cache format (`5`), MIT project license, and bundled
+  pypdf BSD-3 notice.
 
 ### Changed
 

@@ -1,13 +1,11 @@
-"""User-facing product versions and compatibility identifiers.
+"""Product and compatibility version identifiers.
 
-CLI and Web have independent version lines even while this repository ships
-them together. Core is the shared engine they both use; API and cache versions
-identify compatibility boundaries and are not product release numbers.
+AnkiAuto is one product in one repository. CLI and Web are entry points into
+the same v0.2.0 snapshot, so they share APP_VERSION. API and cache versions are
+compatibility boundaries for stored data/protocols, not product releases.
 """
 
 from __future__ import annotations
 
-CORE_VERSION = "0.2.0"
-CLI_VERSION = "0.2.0"
-WEB_VERSION = "0.2.0"
+APP_VERSION = "0.2.0"
 API_VERSION = 1

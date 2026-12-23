@@ -35,7 +35,7 @@ from .runtime import RunControl
 from .service import BuildError, BuildOutcome, build_cards, check_ready, planned_outputs
 from .validate import validate
 from .zotero import ZoteroClient, ZoteroError
-from .version import API_VERSION, CORE_VERSION, WEB_VERSION
+from .version import API_VERSION, APP_VERSION
 
 ASSETS_DIR = Path(__file__).resolve().parent / "webui"
 ALLOWED_SUFFIXES = TEXT_SUFFIXES | RICH_SUFFIXES
@@ -733,8 +733,7 @@ class _Handler(BaseHTTPRequestHandler):
     def _send_index(self) -> None:
         template = (ASSETS_DIR / "index.html").read_text(encoding="utf-8")
         page = template.replace("__ANKIAUTO_TOKEN__", html.escape(self.server.token, quote=True))
-        page = page.replace("__ANKIAUTO_WEB_VERSION__", html.escape(WEB_VERSION, quote=True))
-        page = page.replace("__ANKIAUTO_CORE_VERSION__", html.escape(CORE_VERSION, quote=True))
+        page = page.replace("__ANKIAUTO_VERSION__", html.escape(APP_VERSION, quote=True))
         page = page.replace("__ANKIAUTO_API_VERSION__", html.escape(str(API_VERSION), quote=True))
         csp = (
             "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; "
@@ -875,8 +874,7 @@ class _Handler(BaseHTTPRequestHandler):
                 200,
                 {
                     "ok": True,
-                    "web_version": WEB_VERSION,
-                    "core_version": CORE_VERSION,
+                    "version": APP_VERSION,
                     "api_version": API_VERSION,
                 },
             )
@@ -938,8 +936,7 @@ class _Handler(BaseHTTPRequestHandler):
         except BuildError as exc:
             warning = str(exc)
         return {
-            "web_version": WEB_VERSION,
-            "core_version": CORE_VERSION,
+            "version": APP_VERSION,
             "api_version": API_VERSION,
             "provider": provider,
             "model": cfg.get("model", ""),
@@ -1587,7 +1584,7 @@ def serve(
     server = create_server(port=port, root=root, quiet=quiet)
     actual_port = server.server_port
     url = f"http://127.0.0.1:{actual_port}/?token={server.token}"
-    print(f"AnkiAuto Web v{WEB_VERSION} · Core v{CORE_VERSION} · API v{API_VERSION}")
+    print(f"AnkiAuto v{APP_VERSION} · Local Web · API v{API_VERSION}")
     print(f"AnkiAuto 本地网页已启动：{url}")
     print(f"仅监听本机 127.0.0.1:{actual_port}；按 Ctrl+C 停止。")
     sys.stdout.flush()

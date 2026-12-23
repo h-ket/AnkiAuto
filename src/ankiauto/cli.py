@@ -7,7 +7,7 @@ import json
 import sys
 from pathlib import Path
 
-from .version import API_VERSION, CLI_VERSION, CORE_VERSION, WEB_VERSION
+from .version import API_VERSION, APP_VERSION
 from .config import PROVIDER_PRESETS, config_path, load_config, write_user_config
 from .llm import request_headers
 from .models import Card, ChunkResult, Drop
@@ -290,7 +290,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--version",
         action="version",
-        version=f"AnkiAuto CLI v{CLI_VERSION} (Core v{CORE_VERSION})",
+        version=f"AnkiAuto v{APP_VERSION} (CLI)",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -341,7 +341,7 @@ def build_parser() -> argparse.ArgumentParser:
     web.add_argument(
         "--version",
         action="version",
-        version=f"AnkiAuto Web v{WEB_VERSION} (Core v{CORE_VERSION}, API v{API_VERSION})",
+        version=f"AnkiAuto v{APP_VERSION} (Web · API v{API_VERSION})",
     )
     web.add_argument("--port", type=int, default=8765, help="监听端口（默认 8765，被占用时自动顺延；0 表示随机空闲端口）")
     web.add_argument("--no-browser", action="store_true", help="只启动服务，不自动打开浏览器")

@@ -10,22 +10,20 @@ ankiauto.cmd build article.md --profile lang     →  article·Lang.apkg
 
 ## 版本
 
-CLI 与 Web 是两种独立迭代节奏的形态，即使当前数值相同也分别维护版本，不互相代替：
+AnkiAuto 是一个仓库、一个产品版本。CLI 与 Web 只是同一快照的两个入口，不分别维护或打独立版本号：
 
 | 标识 | 当前值 | 含义 |
 |---|---|---|
-| **AnkiAuto CLI** | `v0.2.0` | 命令行入口与脚本使用方式 |
-| **AnkiAuto Web** | `v0.2.0` | 本地网页服务、页面交互与 Web API |
-| Core | `v0.2.0` | 两种形态共享的生成、校验、缓存与导出引擎 |
-| API | `v1` | Web 页面与本地服务之间的接口协议 |
+| **AnkiAuto** | `v0.2.0` | 整个仓库/产品快照；CLI 与 Web 共用 |
+| API | `v1` | 兼容标识：Web 页面与本地服务之间的接口协议，不是产品版本 |
 | Cache | `v5` | 中间产物缓存格式，与产品版本无关 |
 
 ```bat
-ankiauto.cmd --version       :: AnkiAuto CLI v0.2.0 (Core v0.2.0)
-ankiauto.cmd web --version   :: AnkiAuto Web v0.2.0 (Core v0.2.0, API v1)
+ankiauto.cmd --version       :: AnkiAuto v0.2.0 (CLI)
+ankiauto.cmd web --version   :: AnkiAuto v0.2.0 (Web · API v1)
 ```
 
-Web 启动时先打印 `AnkiAuto Web v0.2.0 · Core v0.2.0 · API v1`；页面底部显示 Web/Core/API 版本，`/api/health` 与 `/api/config` 分别返回 `web_version`、`core_version`、`api_version`。版本定义集中在 `src/ankiauto/version.py`；以后 Web 可以单独升修订版，不必同时改动 CLI。
+Web 启动时先打印 `AnkiAuto v0.2.0 · Local Web · API v1`；页面底部显示 `AnkiAuto v0.2.0 · Web · API v1`。`/api/health` 与 `/api/config` 都返回产品 `version` 和兼容标识 `api_version`。产品版本定义在 `src/ankiauto/version.py`；只有将来 CLI/Web 确实拆成独立仓库或独立安装包时，才需要重新考虑分开版本。
 
 ## 公开版本与私有数据
 
@@ -286,7 +284,7 @@ vendor/pypdf/         随仓库携带的 PDF 解析库（BSD-3），保证零安
 tools/extract_pdf.py  单独导出 PDF 文本（已内置，保留供排查）
 tools/import_qbank.py 旧入口，等价于 `ankiauto qbank`
 tools/inspect_apkg.py 不装 Anki 也能查看 .apkg 里的牌组、牌型、卡片
-tests/                87 个离线测试（pytest，含 HTTP API、界面令牌、上传/任务/下载、缓存隔离、Zotero 模拟服务、二次校验、两阶段知识计划、学习地图/纯导出、质量闸门、失败恢复、并发顺序、暂停/继续、配置持久化与 CLI/Web 独立版本）
+tests/                87 个离线测试（pytest，含 HTTP API、界面令牌、上传/任务/下载、缓存隔离、Zotero 模拟服务、二次校验、两阶段知识计划、学习地图/纯导出、质量闸门、失败恢复、并发顺序、暂停/继续、配置持久化与统一产品版本）
 samples/              三份可直接跑的样例材料
 LICENSE               本项目 MIT 许可
 THIRD_PARTY_NOTICES.md  第三方 pypdf BSD-3 许可说明

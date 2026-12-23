@@ -3,8 +3,7 @@
   'use strict';
 
   const TOKEN = document.querySelector('meta[name="ankiauto-token"]').content;
-  const WEB_VERSION = document.querySelector('meta[name="ankiauto-web-version"]').content;
-  const CORE_VERSION = document.querySelector('meta[name="ankiauto-core-version"]').content;
+  const APP_VERSION = document.querySelector('meta[name="ankiauto-version"]').content;
   const API_VERSION = document.querySelector('meta[name="ankiauto-api-version"]').content;
   const $ = (id) => document.getElementById(id);
 
@@ -146,7 +145,7 @@
 
   // ── Config + profile rendering ───────────────────────────────────────
   async function init() {
-    $('versionLabel').textContent = `Web v${WEB_VERSION} · Core v${CORE_VERSION} · API v${API_VERSION}`;
+    $('versionLabel').textContent = `v${APP_VERSION} · Web · API v${API_VERSION}`;
     bindEvents();
     updateKeyNote();
     updateAdvancedHint();
