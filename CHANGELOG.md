@@ -1,8 +1,40 @@
 # Changelog
 
 All notable changes to AnkiAuto are recorded here as a personal project history.
-The repository, CLI, and Web share one product version. This entry is a source
-snapshot record and does not imply a GitHub Release or tag.
+The repository, CLI, and Web share one product version. Annotated version tags
+mark source snapshots; a tag does not imply a GitHub Release.
+
+## AnkiAuto v0.2.1 — 2026-12-23
+
+### Fixed
+
+- Configuration precedence now matches the documentation: CLI > project
+  `ankiauto.toml` > user config > defaults. Conflicting fields generate a
+  readable warning, and invalid numeric settings exit cleanly instead of
+  producing a traceback.
+- Wheels bundle prompts, sample texts, and the vendored pypdf package (including
+  its license); the unused genanki extra was removed.
+- Zotero reads are restricted to loopback HTTP, API JSON refuses redirects,
+  and file redirects accept only local absolute paths (no UNC or traversal).
+  Auto-open uses a token-free login page; successful form login sets an
+  HttpOnly, SameSite=Strict session cookie instead of putting the token in the
+  browser address bar.
+- `ANKIAUTO_MOCK=1` now works for Web jobs without a key and is reflected in job
+  state; `response_format` fallback no longer consumes the only retry.
+- Both Windows launchers use the project directory; the DPAPI wrapper restores a
+  pre-existing `ANKIAUTO_API_KEY` value after the child exits.
+- Card labels and limits live in `ankiauto.constants`; rejection reasons include
+  Chinese display labels. Stem backs longer than 40 chars and vocabulary meanings
+  longer than 15 chars are rejected consistently with their prompts.
+- Added `tools/check_public.py` (also run in CI) for local-only files, local user
+  paths, and secret-shaped text.
+
+### Changed
+
+- Python 3.11+ is required so TOML settings work with the standard library on
+  every supported version. CI covers 3.11, 3.12, and 3.13 on Ubuntu and Windows.
+- Cache format version is `6` because previously accepted raw outputs may no
+  longer pass the stricter validation. Web API version remains `1`.
 
 ## AnkiAuto v0.2.0 — 2026-12-23
 
@@ -36,32 +68,7 @@ snapshot record and does not imply a GitHub Release or tag.
 - Chunking preserves Markdown and textbook heading context and splits only at
   sentence boundaries.
 - Source-time caps on the number of cards per chunk were removed.
-- Cache format version is `6`; Web API version is `1`.
-
-### Review hardening
-
-- Configuration precedence now matches the documentation: CLI > project
-  `ankiauto.toml` > user config > defaults. Conflicting fields generate a
-  readable warning, and invalid numeric settings exit cleanly instead of
-  producing a traceback.
-- Wheels bundle prompts, sample texts, and the vendored pypdf package (including
-  its license); the unused genanki extra was removed. Python 3.11+ is required
-  so TOML settings work with the standard library on every supported version.
-- Zotero reads are restricted to loopback HTTP, API JSON refuses redirects,
-  and file redirects accept only local absolute paths (no UNC or traversal).
-  Auto-open uses a token-free login page; successful form login sets an
-  HttpOnly, SameSite=Strict session cookie instead of putting the token in the
-  browser address bar.
-- `ANKIAUTO_MOCK=1` now works for Web jobs without a key and is reflected in job
-  state; `response_format` fallback no longer consumes the only retry.
-- Both Windows launchers use the project directory; the DPAPI wrapper restores a
-  pre-existing `ANKIAUTO_API_KEY` value after the child exits.
-- Card labels and limits live in `ankiauto.constants`; rejection reasons include
-  Chinese display labels. Stem backs >40 chars and vocabulary meanings >15 chars
-  are rejected consistently with their prompts. Cache version was bumped because
-  previously accepted raw outputs may no longer pass validation.
-- Added `tools/check_public.py` (also run in CI) for local-only files, local user
-  paths, and secret-shaped text.
+- Cache format version is `5`; Web API version is `1`.
 
 ### Public-package hygiene
 
