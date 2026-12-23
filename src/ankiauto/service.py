@@ -77,7 +77,7 @@ def slugify(text: str) -> str:
 
 def check_ready(cfg: dict, *, dry_run: bool = False) -> None:
     """Validate the live-call settings, raising BuildError with a clear reason."""
-    if dry_run or cfg.get("mock"):
+    if dry_run or _is_mock(cfg):
         return
     if not cfg.get("base_url"):
         raise BuildError(f"provider {cfg.get('provider')!r} 没有 base_url，请加 --base-url")

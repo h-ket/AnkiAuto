@@ -11,6 +11,7 @@ import hmac
 import html
 import json
 import math
+import os
 import secrets
 import shutil
 import sys
@@ -23,9 +24,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from .config import PROVIDER_PRESETS, load_config, update_config_file
+from .config import PROVIDER_PRESETS, ConfigError, load_config, update_config_file
+from .constants import KIND_LABELS
 from .export import build_apkg, write_csv
-from .llm import LLMError, to_cards
+from .llm import LLMError, MOCK_ENV, to_cards
 from .models import Card, Drop
 from .parse import RICH_SUFFIXES, TEXT_SUFFIXES
 from .politics_pipeline import build_study_map, render_study_guide
@@ -33,7 +35,7 @@ from .profiles import PROFILES
 from .review import audit_chunk, interpret_audit
 from .runtime import RunControl
 from .service import BuildError, BuildOutcome, build_cards, check_ready, planned_outputs
-from .validate import validate
+from .validate import reason_label, validate
 from .zotero import ZoteroClient, ZoteroError
 from .version import API_VERSION, APP_VERSION
 
@@ -92,6 +94,7 @@ def _serialize_drop(drop: Drop) -> dict[str, Any]:
         "front": card.front or card.fields.get("lemma", "") or "(空)",
         "back": card.back or card.fields.get("meaning", ""),
         "reason": drop.reason,
+        "reason_text": reason_label(drop.reason),
         "source": card.source,
         "chunk": card.chunk + 1,
         "evidence": card.evidence,
@@ -428,7 +431,8 @@ class AnkiAutoHTTPServer(ThreadingHTTPServer):
         self.uploads: dict[str, dict[str, Any]] = {}
         self.jobs: dict[str, Job] = {}
         self.samples: dict[str, str] = {}
-        samples_dir = Path(__file__).resolve().parent.parent.parent / "samples"
+        package_samples = Path(__file__).resolve().parent / "samples"
+        samples_dir = package_samples if package_samples.is_dir() else Path(__file__).resolve().parent.parent.parent / "samples"
         for name in ("stem.md", "politics.md", "lang.md"):
             path = samples_dir / name
             if path.exists():
@@ -741,6 +745,73 @@ class _Handler(BaseHTTPRequestHandler):
         )
         self._send_bytes(200, page.encode("utf-8"), "text/html; charset=utf-8", extra={"Content-Security-Policy": csp})
 
+    def _send_login(self, status: int = 200, error: str = "") -> None:
+        notice = (
+            f'<p class="error" role="alert">{html.escape(error)}</p>'
+            if error
+            else '<p class="hint">为避免令牌留在浏览器历史里，本次自动打开的是无令牌地址。请从启动终端复制完整链接里的 token 填入下方，或直接打开终端显示的完整链接。</p>'
+        )
+        page = (
+            '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
+            '<meta name="viewport" content="width=device-width,initial-scale=1">'
+            '<title>AnkiAuto · 本地访问验证</title>'
+            '<style>body{font-family:system-ui,"Microsoft YaHei",sans-serif;background:#f8fafc;color:#0f172a;margin:0;padding:10vh 18px}'
+            'main{max-width:480px;margin:auto;background:#fff;border:1px solid #dbe4ef;border-radius:18px;padding:26px;box-shadow:0 20px 50px -30px #64748b}'
+            'h1{font-size:21px;margin:0 0 10px}p{font-size:13px;line-height:1.75;color:#475569}'
+            '.error{color:#b91c1c;background:#fef2f2;border:1px solid #fecaca;border-radius:10px;padding:9px 11px}'
+            'label{display:block;font-size:13px;font-weight:700;margin:18px 0 7px}'
+            'input{box-sizing:border-box;width:100%;height:42px;border:1px solid #94a3b8;border-radius:10px;padding:0 11px;font:inherit}'
+            'button{margin-top:14px;width:100%;height:42px;border:0;border-radius:10px;background:#2563eb;color:#fff;font:inherit;font-weight:700;cursor:pointer}'
+            'code{font-family:Consolas,monospace;font-size:12px;background:#f1f5f9;padding:1px 5px;border-radius:5px}</style></head>'
+            '<body><main><h1>AnkiAuto 本地工作台</h1><p>本次服务仅监听本机回环地址。请输入启动终端里完整链接中 <code>token=</code> 后的随机访问令牌。</p>'
+            f'{notice}<form method="post" action="/auth" autocomplete="off">'
+            '<label for="token">本次会话访问令牌</label>'
+            '<input id="token" name="token" type="password" autocomplete="off" required autofocus spellcheck="false">'
+            '<button type="submit">进入本地工作台</button></form></main></body></html>'
+        )
+        csp = (
+            "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; "
+            "base-uri 'none'; frame-ancestors 'none'"
+        )
+        self._send_bytes(
+            status,
+            page.encode("utf-8"),
+            "text/html; charset=utf-8",
+            extra={"Content-Security-Policy": csp},
+        )
+
+    def _session_cookie_ok(self) -> bool:
+        raw = self.headers.get("Cookie") or ""
+        if not raw:
+            return False
+        from http.cookies import CookieError, SimpleCookie
+
+        jar = SimpleCookie()
+        try:
+            jar.load(raw)
+        except CookieError:
+            return False
+        morsel = jar.get("ankiauto_session")
+        return bool(morsel is not None and hmac.compare_digest(morsel.value, self.server.token))
+
+    def _handle_login(self) -> None:
+        raw = self._read_body(4096)
+        try:
+            values = urllib.parse.parse_qs(raw.decode("utf-8"), keep_blank_values=True)
+            token = (values.get("token") or [""])[0]
+        except (UnicodeDecodeError, ValueError):
+            token = ""
+        if not token or not hmac.compare_digest(token, self.server.token):
+            self._send_login(403, "访问令牌不正确，请从本次启动终端显示的链接中重新复制。")
+            return
+        cookie = f"ankiauto_session={self.server.token}; HttpOnly; SameSite=Strict; Path=/"
+        self._send_bytes(
+            303,
+            b"",
+            "text/plain; charset=utf-8",
+            extra={"Location": "/", "Set-Cookie": cookie},
+        )
+
     # -- auth / routing ----------------------------------------------------- #
     def _host_ok(self) -> bool:
         host = (self.headers.get("Host") or "").strip().lower()
@@ -777,10 +848,16 @@ class _Handler(BaseHTTPRequestHandler):
                 return
             if path in ("/", "/index.html"):
                 token = urllib.parse.parse_qs(parsed.query).get("token", [""])[0]
-                if not token or not hmac.compare_digest(token, self.server.token):
-                    self._send_text(403, "请使用启动终端里显示的完整链接（其中包含本次会话的随机 token）。")
+                if token:
+                    if not hmac.compare_digest(token, self.server.token):
+                        self._send_login(403, "访问令牌不正确，请从本次启动终端显示的链接中重新复制。")
+                        return
+                    self._send_index()
                     return
-                self._send_index()
+                if self._session_cookie_ok():
+                    self._send_index()
+                else:
+                    self._send_login()
                 return
             if path.startswith("/static/"):
                 name = path[len("/static/") :]
@@ -794,6 +871,8 @@ class _Handler(BaseHTTPRequestHandler):
                 self._route_api_get(path, urllib.parse.parse_qs(parsed.query))
                 return
             self._send_text(404, "Not found")
+        except ConfigError as exc:
+            self._safe_json(400, {"error": str(exc)})
         except ApiError as exc:
             self._safe_json(exc.status, {"error": exc.message})
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
@@ -807,6 +886,9 @@ class _Handler(BaseHTTPRequestHandler):
         try:
             if not self._host_ok():
                 raise ApiError(403, "只允许通过本机地址访问")
+            if path == "/auth":
+                self._handle_login()
+                return
             if not path.startswith("/api/"):
                 raise ApiError(404, "Not found")
             self._require_api_auth()
@@ -842,6 +924,8 @@ class _Handler(BaseHTTPRequestHandler):
                         raise ApiError(404, "未知的 API 路径")
                 else:
                     raise ApiError(404, "未知的 API 路径")
+        except ConfigError as exc:
+            self._safe_json(400, {"error": str(exc)})
         except ApiError as exc:
             self._safe_json(exc.status, {"error": exc.message})
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
@@ -957,6 +1041,8 @@ class _Handler(BaseHTTPRequestHandler):
             "max_uploads": MAX_UPLOADS_PER_JOB,
             "allowed_suffixes": sorted(ALLOWED_SUFFIXES),
             "config_file": "ankiauto.toml",
+            "config_warnings": list(cfg.get("config_warnings") or []),
+            "kind_labels": dict(KIND_LABELS),
             "providers": [
                 {
                     "id": provider_id,
@@ -1013,7 +1099,13 @@ class _Handler(BaseHTTPRequestHandler):
             raise ApiError(400, "Content-Length 无效") from exc
         if length < 0 or length > limit:
             self.close_connection = True
-            raise ApiError(413, f"请求体超过上限（{limit // (1024 * 1024)} MB）")
+            if limit >= 1024 * 1024:
+                shown = f"{limit / (1024 * 1024):g} MB"
+            elif limit >= 1024:
+                shown = f"{limit / 1024:g} KB"
+            else:
+                shown = f"{limit} 字节"
+            raise ApiError(413, f"请求体超过上限（{shown}）")
         return self.rfile.read(length)
 
     def _read_json(self) -> dict[str, Any]:
@@ -1301,7 +1393,7 @@ class _Handler(BaseHTTPRequestHandler):
         cfg = load_config(
             {"chunk_size": chunk_size, "concurrency": concurrency}, project_dir=self.server.root
         )
-        cfg["mock"] = mock
+        cfg["mock"] = bool(mock or os.environ.get(MOCK_ENV) == "1")
         try:
             check_ready(cfg)
         except BuildError as exc:
@@ -1589,7 +1681,9 @@ def serve(
     print(f"仅监听本机 127.0.0.1:{actual_port}；按 Ctrl+C 停止。")
     sys.stdout.flush()
     if open_browser:
-        timer = threading.Timer(0.35, webbrowser.open, args=(url,))
+        # Auto-open the token-free landing page; the random token is typed/pasted
+        # inside the page and never lands in browser history via auto-open.
+        timer = threading.Timer(0.35, webbrowser.open, args=(f"http://127.0.0.1:{actual_port}/",))
         timer.daemon = True
         timer.start()
     try:

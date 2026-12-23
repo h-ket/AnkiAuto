@@ -1,6 +1,6 @@
 """Inspect an .apkg without Anki: decks, note types, notes and card counts.
 
-    python tools/inspect.py deck.apkg
+    python tools/inspect_apkg.py deck.apkg
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ def main(argv: list[str]) -> int:
     with zipfile.ZipFile(apkg) as archive:
         names = archive.namelist()
         print(f"zip entries: {names}")
-        # Extract beside the package: the process temp dir is not writable everywhere.
+        # Extract beside the package so inspection needs no separate temp folder.
         db_path = apkg.parent / f".inspect-{os.getpid()}.anki2"
         try:
             db_path.write_bytes(archive.read("collection.anki2"))

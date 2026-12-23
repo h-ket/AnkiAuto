@@ -14,6 +14,6 @@ license notice is reproduced with the bundled files.
 
 ## Optional tools (not bundled)
 
-`markitdown`, `genanki`, and `pytest` are optional extras listed in
+`markitdown` and `pytest` are optional extras listed in
 `pyproject.toml`. They are not shipped in this repository or required for the
 single-file `.apkg` exporter. If installed separately, their own licenses apply.

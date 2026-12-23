@@ -117,6 +117,63 @@ def test_config_page_api_persists_runtime_settings_without_touching_secret_or_co
         _stop(server, thread)
 
 
+def test_gui_saved_model_wins_over_existing_user_config_and_warning_is_exposed(tmp_path, monkeypatch):
+    server, thread, base, root = _start_server(tmp_path, monkeypatch)
+    try:
+        user = tmp_path / "user-ankiauto.toml"
+        user.write_text('provider = "deepseek"\nmodel = "old-user-model"\n', encoding="utf-8")
+        (root / "ankiauto.toml").write_text('provider = "openai"\nmodel = "project-model"\n', encoding="utf-8")
+        monkeypatch.setattr("ankiauto.config.config_path", lambda: user)
+
+        status, cfg = _json(base, "/api/config")
+        assert status == 200
+        assert cfg["provider"] == "openai" and cfg["model"] == "project-model"
+        assert cfg["config_warnings"] and "项目配置优先" in cfg["config_warnings"][0]
+
+        status, updated = _json(base, "/api/config", {"provider": "openai", "model": "gui-saved-model"})
+        assert status == 200 and updated["model"] == "gui-saved-model"
+        status, again = _json(base, "/api/config")
+        assert status == 200 and again["provider"] == "openai" and again["model"] == "gui-saved-model"
+        assert again["config_warnings"]
+    finally:
+        _stop(server, thread)
+
+
+def test_env_mock_without_key_can_create_web_job_and_effective_mock_is_reported(tmp_path, monkeypatch):
+    server, thread, base, root = _start_server(tmp_path, monkeypatch)
+    try:
+        monkeypatch.delenv("ANKIAUTO_API_KEY", raising=False)
+        monkeypatch.setenv("ANKIAUTO_MOCK", "1")
+        status, cfg = _json(base, "/api/config")
+        assert status == 200 and cfg["has_key"] is False and cfg["live_ready"] is True
+        status, raw = _request(
+            base,
+            "/api/uploads?filename=env-mock.md",
+            method="POST",
+            data="高斯定理说明电场是有源的。".encode("utf-8"),
+            headers={"X-AnkiAuto-Token": TOKEN, "Content-Type": "application/octet-stream"},
+        )
+        assert status == 201
+        upload_id = json.loads(raw.decode("utf-8"))["id"]
+        status, created = _json(
+            base,
+            "/api/jobs",
+            {"upload_ids": [upload_id], "profile": "stem", "format": "apkg", "mock": False, "no_cache": True},
+        )
+        assert status == 202, created
+        job_id = created["job_id"]
+        deadline = time.time() + 8
+        while time.time() < deadline:
+            status, snapshot = _json(base, f"/api/jobs/{job_id}")
+            if snapshot["status"] in ("done", "failed"):
+                break
+            time.sleep(0.04)
+        assert snapshot["status"] == "succeeded", snapshot
+        assert snapshot["mock"] is True
+    finally:
+        _stop(server, thread)
+
+
 def test_http_pause_finishes_inflight_chunk_then_resume_continues(tmp_path, monkeypatch):
     text = "\n\n".join(
         f"# 第{i}节\n\n考点{name}包含一个核心定义，需要结合原文理解并准确复述，这是重要知识点。" for i, name in enumerate("甲乙丙", 1)

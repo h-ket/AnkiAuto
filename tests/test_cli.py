@@ -1,10 +1,11 @@
 import json
+from pathlib import Path
 
 import pytest
 
 from ankiauto.cli import main
 
-SAMPLES = __import__("pathlib").Path(__file__).resolve().parent.parent / "samples"
+SAMPLES = Path(__file__).resolve().parent.parent / "samples"
 
 
 @pytest.fixture
@@ -31,7 +32,8 @@ def test_build_mock_end_to_end(workspace, profile, sample):
         ]
     )
     assert code == 0
-    assert (workspace / "Test_stem.apkg").exists() or list(workspace.glob("*.apkg"))
+    outputs = list(workspace.glob("*.apkg"))
+    assert len(outputs) == 1 and outputs[0].stat().st_size > 0
     report = json.loads((workspace / "report.json").read_text(encoding="utf-8"))
     assert report["cards"] > 0
     assert report["profile"] == profile

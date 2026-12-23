@@ -26,7 +26,7 @@ def test_single_product_version_and_separate_compatibility_ids():
     assert APP_VERSION == "0.2.0"
     assert __version__ == APP_VERSION
     assert API_VERSION == 1
-    assert CACHE_VERSION == "5"
+    assert CACHE_VERSION == "6"
 
 
 def test_cli_version_has_one_product_version_and_entrypoint_label(capsys):

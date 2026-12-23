@@ -66,10 +66,9 @@ def _ensure_pypdf():
     except ModuleNotFoundError:
         pass
     here = Path(__file__).resolve()
-    for base in (here.parents[2] if len(here.parents) > 2 else None, here.parents[1]):
-        if base is None:
-            continue
-        vendor = base / "vendor"
+    candidates = [here.parent / "vendor"]
+    candidates.extend(base / "vendor" for base in here.parents[:3])
+    for vendor in candidates:
         if vendor.is_dir():
             sys.path.insert(0, str(vendor))
             break

@@ -16,7 +16,7 @@ from types import SimpleNamespace
 import pytest
 
 from ankiauto.web import AnkiAutoHTTPServer
-from ankiauto.zotero import ZoteroClient, ZoteroError
+from ankiauto.zotero import ZoteroClient, ZoteroError, _file_url_to_path
 
 TOKEN = "zotero-web-test-token"
 
@@ -454,3 +454,74 @@ def test_web_zotero_offline_and_disabled_messages(zotero_app, fake_zotero):
     status, _, body = _json(base, "/api/zotero/import", {"attachment_keys": ["PDFA0001"]})
     assert status == 503
     assert "本地 API" in json.loads(body)["error"]
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://127.0.0.1:23119/api",
+        "http://192.168.1.20:23119/api",
+        "http://127.0.0.1.evil.example/api",
+        "http://user:pass@127.0.0.1:23119/api",
+        "http://127.0.0.1:23119/api?next=http://evil.example",
+        "http://127.0.0.1:23119/api#fragment",
+        "file:///C:/sensitive/api",
+        "http://localhost:99999/api",
+    ],
+)
+def test_zotero_rejects_non_loopback_or_malformed_base_url_without_network(url):
+    client = ZoteroClient(url, timeout=1)
+    status = client.status()
+    assert status["connected"] is False and status["code"] == "invalid_config"
+    with pytest.raises(ZoteroError) as raised:
+        client.list_items()
+    assert raised.value.code == "invalid_config"
+    assert str(raised.value) and url not in str(raised.value)
+
+
+@pytest.mark.parametrize(
+    "location",
+    [
+        "file://server/share/secret.pdf",
+        "file://evil.example/share/secret.pdf",
+        "file:////server/share/secret.pdf",
+        "file:relative.pdf",
+        "file:///tmp/../secret.pdf",
+        "file:///tmp/%00secret.pdf",
+        "https://127.0.0.1/secret.pdf",
+    ],
+)
+def test_zotero_download_rejects_unc_relative_traversal_and_non_file_redirects(location, tmp_path):
+    with pytest.raises(ZoteroError) as raised:
+        _file_url_to_path(location)
+    assert raised.value.code == "unsupported_redirect"
+
+
+def test_zotero_file_redirect_accepts_only_local_absolute_path(tmp_path):
+    local = tmp_path / "paper.pdf"
+    assert _file_url_to_path(local.as_uri()) == local
+
+
+def test_zotero_api_json_does_not_follow_redirect_to_foreign_host():
+    class RedirectHandler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(302)
+            self.send_header("Location", "http://192.0.2.1/not-local")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, format, *args):  # noqa: A002
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), RedirectHandler)
+    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.03}, daemon=True)
+    thread.start()
+    try:
+        client = ZoteroClient(f"http://127.0.0.1:{server.server_port}/api", timeout=3)
+        with pytest.raises(ZoteroError) as raised:
+            client.list_items()
+        assert raised.value.code == "http_error" and raised.value.status == 302
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)

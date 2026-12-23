@@ -64,7 +64,8 @@ def chat(cfg: dict, system: str, user: str) -> str:
     timeout = int(cfg.get("timeout", 180))
     last_error: Exception | None = None
 
-    for attempt in range(retries):
+    attempt = 0
+    while attempt < retries:
         try:
             data = _post(cfg, payload, timeout)
             choice = data["choices"][0]
@@ -88,14 +89,16 @@ def chat(cfg: dict, system: str, user: str) -> str:
                 continue
             if exc.code in (408, 409, 429) or exc.code >= 500:
                 last_error = exc
+                attempt += 1
                 time.sleep(min(2 ** attempt, 20))
                 continue
             raise LLMError(f"HTTP {exc.code} from {cfg['base_url']}: {detail}", code=f"http_{exc.code}") from exc
         except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
             last_error = exc
+            attempt += 1
             time.sleep(min(2 ** attempt, 20))
         except (KeyError, IndexError, json.JSONDecodeError) as exc:
-            raise LLMError(f"unexpected response shape: {exc}") from exc
+            raise LLMError(f"unexpected response shape: {exc}", code="bad_shape") from exc
     raise LLMError(f"request failed after {retries} attempts: {last_error}", code="request_failed")
 
 

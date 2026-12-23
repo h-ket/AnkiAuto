@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 from .version import API_VERSION, APP_VERSION
-from .config import PROVIDER_PRESETS, config_path, load_config, write_user_config
+from .config import PROVIDER_PRESETS, ConfigError, config_path, load_config, write_user_config
 from .llm import request_headers
 from .models import Card, ChunkResult, Drop
 from .profiles import PROFILES, get_profile, model_instructions
@@ -33,16 +33,20 @@ def _setup_stdio() -> None:
 
 def cmd_build(args: argparse.Namespace) -> int:
     get_profile(args.profile)
-    cfg = load_config(
-        {
-            "provider": args.provider,
-            "model": args.model,
-            "base_url": args.base_url,
-            "api_key": args.api_key,
-            "chunk_size": args.chunk_size,
-            "concurrency": args.concurrency,
-        }
-    )
+    try:
+        cfg = load_config(
+            {
+                "provider": args.provider,
+                "model": args.model,
+                "base_url": args.base_url,
+                "api_key": args.api_key,
+                "chunk_size": args.chunk_size,
+                "concurrency": args.concurrency,
+            }
+        )
+    except ConfigError as exc:
+        print(f"错误：{exc}", file=sys.stderr)
+        return 2
     cfg["mock"] = args.mock
     paths = [Path(p) for p in args.inputs]
     output = Path(args.output) if args.output else None
@@ -242,18 +246,21 @@ def cmd_providers(_: argparse.Namespace) -> int:
 
 
 def cmd_models(args: argparse.Namespace) -> int:
-    import json
     import urllib.error
     import urllib.request
 
-    cfg = load_config(
-        {
-            "provider": args.provider,
-            "model": args.model or "probe",
-            "base_url": args.base_url,
-            "api_key": args.api_key,
-        }
-    )
+    try:
+        cfg = load_config(
+            {
+                "provider": args.provider,
+                "model": args.model or "probe",
+                "base_url": args.base_url,
+                "api_key": args.api_key,
+            }
+        )
+    except ConfigError as exc:
+        print(f"错误：{exc}", file=sys.stderr)
+        return 2
     if not cfg["base_url"]:
         print("错误：这个 provider 没有 base_url，请加 --base-url", file=sys.stderr)
         return 2

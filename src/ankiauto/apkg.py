@@ -214,9 +214,8 @@ class ApkgWriter:
         now_ms = int(time.time() * 1000)
         now_s = now_ms // 1000
         path.parent.mkdir(parents=True, exist_ok=True)
-        # Build the SQLite file beside the output. A same-folder file avoids the
-        # redirected %TEMP% some sandboxes deny, and avoids mkdtemp's directory
-        # ACLs entirely — a fresh mkdtemp folder is not writable on this host.
+        # Build the temporary SQLite database beside the output so publishing is
+        # same-volume and does not depend on a separate writable temp directory.
         db_path = path.parent / f".ankiauto-{os.getpid()}-{now_ms}.db"
         try:
             connection = sqlite3.connect(db_path)

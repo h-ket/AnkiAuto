@@ -16,7 +16,7 @@ AnkiAuto 是一个仓库、一个产品版本。CLI 与 Web 只是同一快照�
 |---|---|---|
 | **AnkiAuto** | `v0.2.0` | 整个仓库/产品快照；CLI 与 Web 共用 |
 | API | `v1` | 兼容标识：Web 页面与本地服务之间的接口协议，不是产品版本 |
-| Cache | `v5` | 中间产物缓存格式，与产品版本无关 |
+| Cache | `v6` | 中间产物缓存格式，与产品版本无关 |
 
 ```bat
 ankiauto.cmd --version       :: AnkiAuto v0.2.0 (CLI)
@@ -44,7 +44,7 @@ Web 启动时先打印 `AnkiAuto v0.2.0 · Local Web · API v1`；页面底部�
 
 ## 快速开始（Windows）
 
-1. 确认有 Python 3.10+：`python -V`
+1. 确认有 Python 3.11+：`python -V`
 2. 在这个目录里放好材料，例如 `notes.md`
 3. 先看切块，不花钱：
 
@@ -244,7 +244,8 @@ Go 要求客户端自带 `User-Agent`，聊天请求还要有每次运行稳定�
 
 - 通用：空卡、正面=背面、依赖上下文的指代词、重复卡。
 - 思政：依据句必须逐字出现在原文；quote 必须挖了 `{{c1::}}` 且背面为空，还原挖空后的完整句子必须逐字出现在依据句中；point 的每一点文字、distinguish 冒号后的解释、time 的答案都必须逐字出现在依据句中；point 正面写"（N 点）"时，背面编号数量必须等于 N；`planned_type` 要求卡片类型符合计划中的路由，拒绝计划外卡片；`politics_quality` 限制 quote 单空、8–120 字、精确短关键词，point 最多 5 点、单点/单项结论简洁，distinguish/time 保持自洽。
-- 语言：例句必须包含lemma，填空句必须有 `{{c1::}}`，释义不超过 40 字。
+- 理工：背面不超过 40 字，且不能把多个判断塞进同一张卡。
+- 语言：例句必须包含lemma，填空句必须有 `{{c1::}}`，释义不超过 15 字。
 
 ## 缓存
 
@@ -256,7 +257,7 @@ Go 要求客户端自带 `User-Agent`，聊天请求还要有每次运行稳定�
 pip install "markitdown[pdf,docx,pptx]"
 ```
 
-装了之后 `build notes.pdf` 直接可用；没装时只有 `.md/.txt` 可用，会给出明确提示。
+装了之后 DOCX/PPTX/XLSX/EPUB 等可直接解析；未安装 markitdown 时仍支持 Markdown/TXT/ORG/RST/PDF（PDF 使用随附的 pypdf）。
 
 ## 直接吃 PDF
 
@@ -284,13 +285,13 @@ vendor/pypdf/         随仓库携带的 PDF 解析库（BSD-3），保证零安
 tools/extract_pdf.py  单独导出 PDF 文本（已内置，保留供排查）
 tools/import_qbank.py 旧入口，等价于 `ankiauto qbank`
 tools/inspect_apkg.py 不装 Anki 也能查看 .apkg 里的牌组、牌型、卡片
-tests/                87 个离线测试（pytest，含 HTTP API、界面令牌、上传/任务/下载、缓存隔离、Zotero 模拟服务、二次校验、两阶段知识计划、学习地图/纯导出、质量闸门、失败恢复、并发顺序、暂停/继续、配置持久化与统一产品版本）
+tests/                离线测试（pytest，含 HTTP API、界面令牌、上传/任务/下载、缓存隔离、Zotero 模拟服务、二次校验、两阶段知识计划、学习地图/纯导出、质量闸门、失败恢复、并发顺序、暂停/继续、配置优先级与安全回归）
 samples/              三份可直接跑的样例材料
 LICENSE               本项目 MIT 许可
 THIRD_PARTY_NOTICES.md  第三方 pypdf BSD-3 许可说明
 ```
 
-开发：`python -m pytest -q`（需要 pytest）。
+开发：`python -m pytest -q`（需要 pytest）与 `python tools/check_public.py`（公开树隐私/残留扫描）。
 
 ## 已知边界
 
@@ -298,11 +299,11 @@ THIRD_PARTY_NOTICES.md  第三方 pypdf BSD-3 许可说明
 - 思政两阶段每个分块调用模型两次（知识盘点 + 按计划制卡），比旧流程耗时和额度更高；模型对“是否值得考”的判断仍是提醒和中间层，学习地图用于人工复核。缓存命中后不会重复调用。
 - Zotero 导入只面向本机桌面端本地 API，不覆盖 Zotero 云端 Web API、群组库或仅保存在 Zotero 笔记里的纯文本；需要 Zotero 正在运行。
 - 图片/表格/扫描件暂不处理（L2 才做视觉链路）。
-- `genanki` 不是依赖，`.apkg` 由本仓库自己写；如遇 Anki 导入异常，先用 `tools/inspect_apkg.py` 看结构。
+- `.apkg` 由本仓库自己写，不需要 `genanki`；如遇 Anki 导入异常，先用 `tools/inspect_apkg.py` 看结构。
 
 ## 参与、安全与许可
 
 - 贡献代码或提示词前请阅读 [CONTRIBUTING.md](CONTRIBUTING.md)：离线测试不访问真实模型，禁止提交密钥、个人配置、真实教材/题库及其生成产物。
 - 安全问题请按 [SECURITY.md](SECURITY.md) 私密报告，不要在公开 Issue 中粘贴密钥或私人材料。
-- `.github/workflows/tests.yml` 在 Ubuntu 与 Windows 的 Python 3.10 / 3.12 / 3.13 上运行同一套离线测试，CI 不需要 API 密钥。
+- `.github/workflows/tests.yml` 在 Ubuntu 与 Windows 的 Python 3.11 / 3.12 / 3.13 上运行同一套离线测试与公开树隐私扫描，CI 不需要 API 密钥。
 - 本项目采用 [MIT License](LICENSE)；随附的 pypdf 采用 BSD-3-Clause，许可证与说明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 和 `vendor/pypdf/LICENSE`。

@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import os
 import json
+import math
 import re
 import sys
 from pathlib import Path
 
-try:  # Python 3.11+
-    import tomllib
-except ModuleNotFoundError:  # pragma: no cover - 3.10 fallback
-    tomllib = None  # type: ignore[assignment]
+import tomllib
+
+
+class ConfigError(ValueError):
+    """A readable configuration value error (CLI exit code 2, HTTP 400)."""
 
 PROVIDER_PRESETS: dict[str, dict[str, str]] = {
     # Any OpenAI-compatible endpoint works; these are just conveniences.
@@ -64,6 +66,17 @@ DEFAULTS: dict[str, object] = {
     "concurrency": 3,
 }
 
+CONFLICT_FIELDS = (
+    "provider",
+    "model",
+    "base_url",
+    "chunk_size",
+    "temperature",
+    "timeout",
+    "max_retries",
+    "concurrency",
+)
+
 
 def config_dir() -> Path:
     if os.name == "nt":
@@ -77,7 +90,7 @@ def config_path() -> Path:
 
 
 def _read_toml(path: Path) -> dict:
-    if not path.exists() or tomllib is None:
+    if not path.exists():
         return {}
     try:
         with open(path, "rb") as fh:
@@ -96,10 +109,31 @@ def load_config(cli: dict | None = None, project_dir: Path | None = None) -> dic
     cli = {k: v for k, v in (cli or {}).items() if v is not None}
     project_dir = project_dir or Path.cwd()
 
+    user_values = _read_toml(config_path())
+    project_values = _read_toml(project_dir / "ankiauto.toml")
     merged: dict = dict(DEFAULTS)
-    merged.update(_read_toml(project_dir / "ankiauto.toml"))
-    merged.update(_read_toml(config_path()))
+    # Lowest to highest precedence: defaults < user config < project config < CLI.
+    merged.update(user_values)
+    merged.update(project_values)
     merged.update(cli)
+
+    conflicts = [
+        key
+        for key in CONFLICT_FIELDS
+        if key not in cli
+        and key in user_values
+        and key in project_values
+        and user_values[key] != project_values[key]
+    ]
+    warnings: list[str] = []
+    if conflicts:
+        warnings.append(
+            "配置冲突：用户配置与项目 ankiauto.toml 的 "
+            + "、".join(conflicts)
+            + " 不一致；当前按项目配置优先，请清理其中一份。"
+        )
+        print(f"warning: {warnings[-1]}", file=sys.stderr)
+    merged["config_warnings"] = warnings
 
     provider = str(merged.get("provider") or "deepseek")
     preset = PROVIDER_PRESETS.get(provider, {})
@@ -112,9 +146,31 @@ def load_config(cli: dict | None = None, project_dir: Path | None = None) -> dic
         or os.environ.get("ANKIAUTO_API_KEY", "")
         or os.environ.get(key_env, "")
     )
-    for numeric in ("chunk_size", "timeout", "max_retries", "concurrency"):
-        merged[numeric] = int(merged[numeric])
-    merged["temperature"] = float(merged["temperature"])
+    for numeric, minimum, maximum in (
+        ("chunk_size", 1, 20000),
+        ("timeout", 1, 600),
+        ("max_retries", 1, 20),
+        ("concurrency", 1, 8),
+    ):
+        raw = merged[numeric]
+        try:
+            if isinstance(raw, bool):
+                raise ValueError
+            value = int(raw)
+        except (TypeError, ValueError) as exc:
+            raise ConfigError(f"配置项 {numeric} 必须是整数") from exc
+        if not minimum <= value <= maximum:
+            raise ConfigError(f"配置项 {numeric} 需在 {minimum}–{maximum} 之间")
+        merged[numeric] = value
+    try:
+        if isinstance(merged["temperature"], bool):
+            raise ValueError
+        temperature = float(merged["temperature"])
+    except (TypeError, ValueError) as exc:
+        raise ConfigError("配置项 temperature 必须是数字") from exc
+    if not math.isfinite(temperature) or not 0 <= temperature <= 2:
+        raise ConfigError("配置项 temperature 需在 0–2 之间")
+    merged["temperature"] = temperature
     return merged
 
 

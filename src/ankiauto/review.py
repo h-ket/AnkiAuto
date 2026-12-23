@@ -15,6 +15,7 @@ from .llm import LLMError, _extract_json, chat, to_cards
 from .models import Card
 from .profiles import Profile
 from .validate import validate
+from .validate import reason_label
 
 AUDIT_SYSTEM = """你是思政教材卡片审校员。你会收到一段原文和一批初稿卡片（部分卡片在首轮校验中被丢弃）。
 请逐条对照原文复核。你的目标不是尽量保留卡片，而是只留下真正值得背诵的高价值卡片：少而精。
@@ -32,8 +33,8 @@ AUDIT_SYSTEM = """你是思政教材卡片审校员。你会收到一段原文�
 - 纯口号、背景铺陈、过渡句、举例、纯描述，缺少可考查的知识点；
 - 同一个考点被拆成多张高度重复的卡，或同一句话换一个空反复出题；
 - 一张 quote 挖多个空，或挖空范围过大、答案必须依赖整段才能猜出；
-- 句子过长（还原后超过约 120 字）或只是把整段话变成填空；
-- point 不是原文明确的并列要点，或超过 5 个要点、back 超过约 240 字；
+- 句子过长（还原后超过 120 字）或只是把整段话变成填空；
+- point 超过 5 个要点、多点答案总长超过 180 字或其中任一点超过 70 字、单项结论超过 100 字；
 - 问法离开原文上下文就看不懂（如“这是什么？”“这一原理……”），或考的是琐碎细节、低频表述。
 核心定义、根本/本质/前提/保证/关键等常考表述、易混辨析、少量要点的清单、重要时间节点应保留为 ok。
 对于原本被丢弃的卡：如果它本来就不值得出，也给 verdict="drop"（表示同意丢弃）。
@@ -150,6 +151,7 @@ def interpret_audit(
             "origin": item["origin"],
             "original": public_original,
             "reason": item.get("reason"),
+            "reason_text": reason_label(item.get("reason") or "") or None,
         }
         if verdict == "ok":
             if item["origin"] == "accepted":

@@ -24,6 +24,7 @@ from .parse import RICH_SUFFIXES, TEXT_SUFFIXES
 
 DEFAULT_LOCAL_API = "http://127.0.0.1:23119/api"
 ENV_LOCAL_API = "ANKIAUTO_ZOTERO_URL"
+LOCAL_API_HOSTS = {"127.0.0.1", "localhost", "::1"}
 IMPORTABLE_SUFFIXES = TEXT_SUFFIXES | RICH_SUFFIXES
 READ_ITEM_TYPES = {"note", "annotation"}
 FILE_LINK_MODES = {"imported_file", "imported_url", "linked_file"}
@@ -132,9 +133,48 @@ def _file_url_to_path(location: str) -> Path:
     if parsed.scheme.lower() != "file":
         raise ZoteroError("unsupported_redirect", "Zotero 附件没有指向本机文件")
     if parsed.netloc and parsed.netloc.lower() not in ("", "localhost"):
-        raw = "\\\\" + parsed.netloc + urllib.request.url2pathname(parsed.path)
-        return Path(raw)
-    return Path(urllib.request.url2pathname(parsed.path))
+        raise ZoteroError("unsupported_redirect", "Zotero 附件重定向到了网络共享路径，已拒绝读取。")
+    raw = urllib.request.url2pathname(parsed.path)
+    if not raw or "\x00" in raw or raw.startswith(("\\\\", "//")):
+        raise ZoteroError("unsupported_redirect", "Zotero 附件重定向不是允许的本机绝对路径。")
+    path = Path(raw)
+    if not path.is_absolute() or ".." in path.parts:
+        raise ZoteroError("unsupported_redirect", "Zotero 附件重定向不是允许的本机绝对路径。")
+    return path
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001
+        return None
+
+
+_NO_REDIRECT_OPENER = urllib.request.build_opener(_NoRedirect())
+
+
+def _validate_local_base_url(value: str) -> str:
+    text = str(value or "").strip().rstrip("/")
+    if not text or any(ord(ch) <= 32 for ch in text):
+        raise ZoteroError("invalid_config", "Zotero 本地 API 地址格式无效。")
+    try:
+        parsed = urllib.parse.urlsplit(text)
+        port = parsed.port
+    except ValueError as exc:
+        raise ZoteroError("invalid_config", "Zotero 本地 API 地址格式无效。") from exc
+    if (
+        parsed.scheme.lower() != "http"
+        or (parsed.hostname or "").lower() not in LOCAL_API_HOSTS
+        or parsed.username
+        or parsed.password
+        or parsed.query
+        or parsed.fragment
+        or not parsed.path.startswith("/")
+        or (port is not None and not 1 <= port <= 65535)
+    ):
+        raise ZoteroError(
+            "invalid_config",
+            "ANKIAUTO_ZOTERO_URL 只允许本机回环 HTTP 地址（127.0.0.1、localhost 或 ::1）。",
+        )
+    return text
 
 
 class ZoteroClient:
@@ -142,8 +182,17 @@ class ZoteroClient:
 
     def __init__(self, base_url: str | None = None, timeout: float = 5.0) -> None:
         configured = base_url or os.environ.get(ENV_LOCAL_API) or DEFAULT_LOCAL_API
-        self.base_url = configured.rstrip("/")
+        self._config_error: ZoteroError | None = None
+        try:
+            self.base_url = _validate_local_base_url(configured)
+        except ZoteroError as exc:
+            self.base_url = str(configured).rstrip("/")
+            self._config_error = exc
         self.timeout = timeout
+
+    def _require_config(self) -> None:
+        if self._config_error is not None:
+            raise self._config_error
 
     # -- HTTP plumbing ------------------------------------------------------ #
     def _headers(self, accept: str = "application/json") -> dict[str, str]:
@@ -154,6 +203,7 @@ class ZoteroClient:
         }
 
     def _request(self, path: str, params: dict[str, Any] | None = None, timeout: float | None = None):
+        self._require_config()
         url = self.base_url + path
         if params:
             query = urllib.parse.urlencode({k: v for k, v in params.items() if v is not None})
@@ -161,7 +211,8 @@ class ZoteroClient:
                 url += "?" + query
         request = urllib.request.Request(url, headers=self._headers(), method="GET")
         try:
-            return urllib.request.urlopen(request, timeout=timeout or self.timeout)
+            # API JSON must never follow a redirect to another host/scheme.
+            return _NO_REDIRECT_OPENER.open(request, timeout=timeout or self.timeout)
         except urllib.error.HTTPError as exc:
             try:
                 exc.read()
@@ -294,6 +345,7 @@ class ZoteroClient:
         """Copy one Zotero attachment to ``destination``; returns bytes written."""
         if not isinstance(key, str) or not _KEY_RE.match(key):
             raise ZoteroError("invalid_key", "附件 key 格式无效。")
+        self._require_config()
         parsed = urllib.parse.urlsplit(self.base_url)
         if parsed.scheme != "http" or not parsed.hostname:
             raise ZoteroError("invalid_config", "Zotero 本地 API 地址必须是本机 HTTP 地址。")

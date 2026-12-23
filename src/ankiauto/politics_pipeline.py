@@ -15,6 +15,12 @@ from pathlib import Path
 from typing import Any
 
 from .llm import LLMError, _as_str, _as_tags, _extract_json, chat
+from .constants import (
+    IMPORTANCE_LABELS,
+    KIND_LABELS,
+    QUOTE_FOCUS_MAX_CHARS,
+    QUOTE_FOCUS_MIN_CHARS,
+)
 from .models import Card, Chunk, Drop, KnowledgePoint
 from .profiles import PROMPT_DIR, get_profile
 from .validate import _norm_loose
@@ -122,8 +128,8 @@ def interpret_plan(payload: dict[str, Any], chunk: Chunk) -> tuple[list[Knowledg
             if not focus_norm or focus_norm not in evidence_norm:
                 reject(topic, "quote 缺少可在原文定位的 focus 关键词")
                 continue
-            if len(focus_norm) < 2 or len(focus_norm) > 12:
-                reject(topic, "quote 的 focus 应为 2–12 字的精确关键词，而非整句或单字")
+            if not QUOTE_FOCUS_MIN_CHARS <= len(focus_norm) <= QUOTE_FOCUS_MAX_CHARS:
+                reject(topic, f"quote 的 focus 应为 {QUOTE_FOCUS_MIN_CHARS}–{QUOTE_FOCUS_MAX_CHARS} 字的精确关键词，而非整句或单字")
                 continue
         elif kind == "distinguish":
             if len(contrast) != 2 or any(_norm_loose(item) not in evidence_norm for item in contrast):
@@ -374,8 +380,7 @@ def build_study_map(
 def render_study_guide(study_map: dict[str, Any], deck_name: str, model: str) -> str:
     totals = study_map.get("totals") or {}
     by_kind = totals.get("by_kind") or {}
-    kind_names = {"point": "要点简答", "quote": "原文填空", "distinguish": "易混辨析", "time": "时间线"}
-    kind_summary = " / ".join(f"{kind_names.get(kind, kind)} {count}" for kind, count in by_kind.items()) or "无"
+    kind_summary = " / ".join(f"{KIND_LABELS.get(kind, kind)} {count}" for kind, count in by_kind.items()) or "无"
     lines = [
         f"# {deck_name} · 学习地图",
         "",
@@ -400,9 +405,9 @@ def render_study_guide(study_map: dict[str, Any], deck_name: str, model: str) ->
             lines.append("_本节没有值得进入学习计划的知识点。_")
             lines.append("")
         for point in sorted(points, key=lambda item: 0 if item.get("importance") == "core" else 1):
-            level = "核心必背" if point.get("importance") == "core" else "重要理解"
+            level = IMPORTANCE_LABELS.get(point.get("importance"), "重要理解")
             lines.append(
-                f"### [{level} · {kind_names.get(point.get('kind'), point.get('kind'))}] {point.get('topic', '')}"
+                f"### [{level} · {KIND_LABELS.get(point.get('kind'), point.get('kind'))}] {point.get('topic', '')}"
             )
             lines.append(f"- **学什么**：{point.get('statement', '')}")
             lines.append(f"- **为什么值得学**：{point.get('why', '')}")

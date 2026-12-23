@@ -3,13 +3,12 @@ name = "ankiauto"
 version = "0.2.0"
 description = "Notes to Anki cards, with per-subject profiles (STEM / 思政 / language)"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = { text = "MIT" }
 authors = [{ name = "AnkiAuto" }]
 dependencies = []
 
 [project.optional-dependencies]
-apkg = ["genanki>=0.13"]
 parse = ["markitdown[pdf,docx,pptx]>=0.1"]
 dev = ["pytest>=8"]
 
@@ -25,6 +24,8 @@ packages = ["src/ankiauto"]
 
 [tool.hatch.build.targets.wheel.force-include]
 "prompts" = "ankiauto/prompts"
+"vendor/pypdf" = "ankiauto/vendor/pypdf"
+"samples" = "ankiauto/samples"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

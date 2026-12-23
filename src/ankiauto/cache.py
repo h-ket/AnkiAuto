@@ -13,7 +13,7 @@ from .profiles import Profile
 
 CACHE_DIRNAME = ".ankiauto"
 # Bump when the generator or validator behaviour changes, so old cards are not reused.
-CACHE_VERSION = "5"
+CACHE_VERSION = "6"
 
 
 def digest(*parts: str) -> str:

@@ -67,13 +67,20 @@ switch ($Command) {
     'run' {
         Test-KeyFile
         $credential = Import-Clixml -Path $file
+        $hadKey = Test-Path Env:\ANKIAUTO_API_KEY
+        $previousKey = if ($hadKey) { $env:ANKIAUTO_API_KEY } else { $null }
         $env:ANKIAUTO_API_KEY = $credential.GetNetworkCredential().Password
         try {
             & $exe @Rest
             exit $LASTEXITCODE
         }
         finally {
-            Remove-Item Env:\ANKIAUTO_API_KEY -ErrorAction SilentlyContinue
+            if ($hadKey) {
+                $env:ANKIAUTO_API_KEY = $previousKey
+            }
+            else {
+                Remove-Item Env:\ANKIAUTO_API_KEY -ErrorAction SilentlyContinue
+            }
         }
     }
     'status' {

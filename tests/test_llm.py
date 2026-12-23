@@ -42,6 +42,22 @@ def test_401_is_not_retried(monkeypatch):
     assert len(calls) == 1
 
 
+def test_response_format_fallback_does_not_consume_the_only_retry(monkeypatch):
+    calls: list[dict] = []
+
+    def fake_post(cfg, payload, timeout):
+        calls.append(dict(payload))
+        if len(calls) == 1:
+            raise _http_error(400, '{"error":"response_format is not supported"}')
+        return {"choices": [{"message": {"content": '{"cards":[]}'}}]}
+
+    monkeypatch.setattr(llm, "_post", fake_post)
+    cfg = {"base_url": "http://x", "model": "m", "api_key": "k", "max_retries": 1, "timeout": 5}
+    assert llm.chat(cfg, "sys", "user") == '{"cards":[]}'
+    assert len(calls) == 2
+    assert "response_format" in calls[0] and "response_format" not in calls[1]
+
+
 def test_opencode_requests_identify_client_and_session():
     cfg = {"base_url": "https://opencode.ai/inference/go/openai/v1"}
     headers = llm.request_headers(cfg)

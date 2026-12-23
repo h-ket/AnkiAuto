@@ -4,6 +4,17 @@ from __future__ import annotations
 
 import re
 
+from .constants import (
+    POINT_ITEM_MAX_CHARS,
+    POINT_MAX_ITEMS,
+    POINT_MULTI_MAX_CHARS,
+    POINT_SINGLE_MAX_CHARS,
+    QUOTE_ANSWER_MAX_CHARS,
+    QUOTE_MAX_CHARS,
+    QUOTE_MIN_CHARS,
+    STEM_BACK_MAX_CHARS,
+    VOCAB_MEANING_MAX_CHARS,
+)
 from .models import Card, Chunk, Drop
 from .profiles import Profile
 
@@ -75,7 +86,7 @@ def check_atomize(card: Card) -> str | None:
     return None
 
 
-def check_back_len(card: Card, limit: int = 240) -> str | None:
+def check_back_len(card: Card, limit: int = STEM_BACK_MAX_CHARS) -> str | None:
     if len(card.back) > limit:
         return f"back longer than {limit} chars"
     return None
@@ -170,11 +181,11 @@ def check_politics_quality(card: Card, chunk: Chunk) -> str | None:
         restored = _fill_cloze(card.front).strip()
         sentence = _norm_loose(restored)
         answer = _norm_loose(answers[0])
-        if len(sentence) < 8:
+        if len(sentence) < QUOTE_MIN_CHARS:
             return "quote sentence too short to be useful"
-        if len(sentence) > 120:
+        if len(sentence) > QUOTE_MAX_CHARS:
             return "quote sentence too long to review"
-        if len(answer) > 20:
+        if len(answer) > QUOTE_ANSWER_MAX_CHARS:
             return "quote cloze answer too long"
         if len(answer) * 5 > len(sentence) * 3:
             return "quote cloze removes too much of the sentence"
@@ -183,16 +194,16 @@ def check_politics_quality(card: Card, chunk: Chunk) -> str | None:
         return None
     if card.kind == "point":
         count = len(POINT_MARKERS.findall(card.back))
-        if count > 5:
+        if count > POINT_MAX_ITEMS:
             return "point card has more than 5 points; split or skip it"
         if count:
             segments = [_norm_loose(part) for part in POINT_MARKERS.split(card.back)]
             segments = [part for part in segments if part]
-            if any(len(part) > 70 for part in segments):
+            if any(len(part) > POINT_ITEM_MAX_CHARS for part in segments):
                 return "point item longer than 70 chars; use a concise term or skip"
-            if len(_norm_loose(card.back)) > 180:
+            if len(_norm_loose(card.back)) > POINT_MULTI_MAX_CHARS:
                 return "point back longer than 180 chars"
-        elif len(_norm_loose(card.back)) > 100:
+        elif len(_norm_loose(card.back)) > POINT_SINGLE_MAX_CHARS:
             return "single-point answer longer than 100 chars; use a concise conclusion or skip"
     return None
 
@@ -216,8 +227,8 @@ def check_vocab(card: Card) -> str | None:
     cloze = fields.get("example_cloze", "")
     if not lemma or not meaning:
         return "lemma or meaning missing"
-    if len(meaning) > 40:
-        return "meaning longer than 40 chars"
+    if len(meaning) > VOCAB_MEANING_MAX_CHARS:
+        return f"meaning longer than {VOCAB_MEANING_MAX_CHARS} chars"
     if lemma.lower() not in example.lower():
         return "example does not contain the lemma"
     if not CLOZE.search(cloze):
@@ -277,3 +288,58 @@ def dedupe(cards: list[Card]) -> tuple[list[Card], list[Drop]]:
         seen[key] = card
         kept.append(card)
     return kept, dropped
+
+
+_REASON_LABELS = {
+    "empty front": "正面为空",
+    "front equals back": "正面与背面相同",
+    "front too short": "正面太短",
+    "back holds more than one point": "背面包含多个判断，不是原子卡",
+    "no evidence quote": "缺少原文依据",
+    "evidence not found verbatim in source": "原文依据没有逐字出现在当前分块中",
+    "quote has no cloze blank": "原文填空没有挖空标记",
+    "quote must have exactly one cloze blank": "原文填空必须且只能挖一个空",
+    "quote card should have an empty back": "原文填空题的背面必须为空",
+    "quote front is not verbatim from evidence": "还原挖空后的句子没有逐字来自原文依据",
+    "point back is empty": "要点简答的背面为空",
+    "point back is not verbatim from evidence": "要点简答的答案没有逐字来自原文依据",
+    "distinguish explanation is empty": "易混辨析的解析为空",
+    "distinguish explanation is missing": "易混辨析缺少一方解释",
+    "distinguish explanation is not verbatim from evidence": "易混辨析的解释没有逐字来自原文依据",
+    "time answer is empty": "时间线答案为空",
+    "time answer is not verbatim from evidence": "时间线答案没有逐字来自原文依据",
+    "quote sentence too short to be useful": "原文填空句子过短，缺少复习价值",
+    "quote sentence too long to review": "原文填空句子过长，不适合单张复习",
+    "quote cloze answer too long": "原文填空的挖空答案过长",
+    "quote cloze removes too much of the sentence": "原文填空挖掉了大半句，不能只考关键词",
+    "quote sentence depends on omitted context": "原句依赖未提供的上下文",
+    "point card has more than 5 points": "要点超过 5 项，应拆分或跳过",
+    "point item longer than 70 chars": "单个要点过长，应提炼短词或跳过",
+    "point back longer than 180 chars": "多点要答案过长，应拆成更小的卡",
+    "single-point answer longer than 100 chars": "单项结论过长，应改为更简洁的结论",
+    "lemma or meaning missing": "单词或释义为空",
+    "meaning longer than 15 chars": "释义超过 15 字",
+    "example does not contain the lemma": "例句没有包含目标词",
+    "example_cloze has no": "语境填空没有挖空目标词",
+    "duplicate card for planned knowledge point": "同一计划知识点重复出卡",
+    "duplicate card": "重复卡片",
+}
+
+
+def reason_label(reason: str) -> str:
+    """Human-readable Chinese label for a deterministic rejection reason."""
+    text = str(reason or "")
+    if not text:
+        return ""
+    if text.startswith("card kind ") and "does not match planned kind" in text:
+        return "卡片类型与知识计划规定的卡型不一致"
+    if text.startswith("card id ") and "is not in the approved knowledge plan" in text:
+        return "卡片不在已批准的知识计划中"
+    if text.startswith("removed after second-pass review"):
+        return "二次校验建议移除：" + (text.split(":", 1)[1].strip() if ":" in text else "记忆价值低")
+    for key, label in _REASON_LABELS.items():
+        if text.startswith(key):
+            return label
+    if text.startswith("over per-chunk"):
+        return "超过每块卡片数量限制"
+    return text

@@ -2,7 +2,7 @@ import pytest
 
 from ankiauto.models import Card, Chunk
 from ankiauto.profiles import PROFILES
-from ankiauto.validate import dedupe, validate, validate_all
+from ankiauto.validate import dedupe, reason_label, validate, validate_all
 
 STEM = PROFILES["stem"]
 POLITICS = PROFILES["politics"]
@@ -26,6 +26,13 @@ def test_clean_card_passes():
 def test_multiple_points_in_back_is_rejected():
     card = Card(kind="def", front="高斯定理说明什么？", back="第一句。第二句。第三句。第四句。")
     assert validate(card, chunk(), STEM)
+
+
+def test_stem_back_limit_matches_prompt_at_forty_chars():
+    acceptable = Card(kind="def", front="高斯定理说明什么？", back="电" * 40)
+    too_long = Card(kind="def", front="高斯定理说明什么？", back="电" * 41)
+    assert validate(acceptable, chunk(), STEM) is None
+    assert "back longer than 40" in (validate(too_long, chunk(), STEM) or "")
 
 
 def test_politics_drops_paraphrase_not_in_source():
@@ -153,6 +160,16 @@ def test_vocab_requires_lemma_in_example_and_cloze():
     assert validate(bad, chunk(), LANG)
 
 
+def test_vocab_meaning_limit_matches_prompt_at_fifteen_chars():
+    fields = {
+        "lemma": "mitigate", "meaning": "减" * 15,
+        "example": "The drug helps mitigate the symptoms.", "example_cloze": "The drug helps {{c1::mitigate}} the symptoms.",
+    }
+    assert validate(Card(kind="vocab", fields=fields), chunk(), LANG) is None
+    fields["meaning"] = "减" * 16
+    assert "meaning longer than 15" in (validate(Card(kind="vocab", fields=fields), chunk(), LANG) or "")
+
+
 def test_dedupe_keeps_first_occurrence():
     cards = [
         Card(kind="def", front="高斯定理是什么？", back="A"),
@@ -161,6 +178,12 @@ def test_dedupe_keeps_first_occurrence():
     kept, dropped = dedupe(cards)
     assert len(kept) == 1 and len(dropped) == 1
     assert kept[0].back == "A"
+
+
+def test_rejection_reason_has_chinese_ui_label():
+    assert reason_label("point back is not verbatim from evidence") == "要点简答的答案没有逐字来自原文依据"
+    assert "原文填空" in reason_label("quote has no cloze blank ({{c1::...}})")
+    assert "知识计划" in reason_label("card kind def does not match planned kind quote")
 
 
 def test_validate_all_partitions():

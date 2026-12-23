@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import http.client
 import json
 import threading
 import time
@@ -67,8 +68,10 @@ def web(tmp_path, monkeypatch):
 def test_index_requires_session_token_and_serves_assets(web):
     base = web["base"]
     status, _, body = _request(base, "/")
-    assert status == 403
-    assert "token" in body.decode("utf-8")
+    assert status == 200
+    assert "本次会话访问令牌" in body.decode("utf-8")
+    assert TOKEN not in body.decode("utf-8")
+    assert '<meta name="ankiauto-token"' not in body.decode("utf-8")
     status, _, _ = _request(base, "/?token=wrong")
     assert status == 403
 
@@ -92,6 +95,31 @@ def test_index_requires_session_token_and_serves_assets(web):
     assert status == 200 and headers["content-type"].startswith("text/css") and b":root" in css
     status, headers, icon = _request(base, "/static/favicon.svg")
     assert status == 200 and headers["content-type"].startswith("image/svg+xml") and b"<svg" in icon
+
+
+def test_login_form_sets_httponly_session_cookie_without_token_url(web):
+    port = web["server"].server_port
+    body = urllib.parse.urlencode({"token": TOKEN})
+    headers = {"Content-Type": "application/x-www-form-urlencoded"}
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    try:
+        connection.request("POST", "/auth", body=body, headers=headers)
+        response = connection.getresponse()
+        response.read()
+        assert response.status == 303
+        assert response.getheader("Location") == "/"
+        cookie_header = response.getheader("Set-Cookie") or ""
+        assert "HttpOnly" in cookie_header and "SameSite=Strict" in cookie_header
+        assert f"ankiauto_session={TOKEN}" in cookie_header
+    finally:
+        connection.close()
+    status, _, page = _request(web["base"], "/", headers={"Cookie": f"ankiauto_session={TOKEN}"})
+    assert status == 200
+    assert f'<meta name="ankiauto-token" content="{TOKEN}">' in page.decode("utf-8")
+
+    wrong = urllib.parse.urlencode({"token": "wrong-session-token"})
+    status, _, denied = _request(web["base"], "/auth", method="POST", data=wrong.encode(), headers=headers)
+    assert status == 403 and "访问令牌不正确" in denied.decode("utf-8")
 
 
 def test_api_requires_header_token_and_config_hides_secret(web):

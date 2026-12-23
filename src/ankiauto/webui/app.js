@@ -152,6 +152,7 @@
     try {
       const config = await api('/api/config');
       state.config = config;
+      Object.assign(KIND_LABELS, config.kind_labels || {});
       const first = config.profiles[0];
       if (first) state.profile = first.id;
       $('headerModel').textContent = `${config.provider} · ${config.model || '未设置模型'}`;
@@ -167,6 +168,9 @@
       updateKeyNote();
       updateAdvancedHint();
       updateControls();
+      if (config.config_warnings && config.config_warnings.length) {
+        showBanner(config.config_warnings.join(' '));
+      }
     } catch (err) {
       state.config = null;
       $('headerModel').textContent = '连接失败';
@@ -1011,7 +1015,7 @@
     };
     head.appendChild(el('span', `audit-status-badge ${item.status}`, statusLabels[item.status] || item.status));
     let origin = item.origin === 'dropped' ? '原卡在首轮被丢弃' : '已通过首轮校验的原卡';
-    if (item.origin === 'dropped' && item.reason) origin += `：${item.reason}`;
+      if (item.origin === 'dropped' && (item.reason_text || item.reason)) origin += `：${item.reason_text || item.reason}`;
     head.appendChild(el('span', 'audit-origin', origin));
     wrap.appendChild(head);
     if (item.issues && item.issues.length) {
@@ -1297,7 +1301,7 @@
       const card = el('div', 'drop-card');
       const top = el('div', 'drop-top');
       top.appendChild(el('span', `kind-badge ${drop.kind || 'card'}`, KIND_LABELS[drop.kind] || drop.kind || '卡片'));
-      top.appendChild(el('span', 'drop-reason', drop.reason));
+      top.appendChild(el('span', 'drop-reason', drop.reason_text || drop.reason));
       if (drop.source) top.appendChild(el('span', 'review-source', `${drop.source} #${drop.chunk}`));
       card.appendChild(top);
       card.appendChild(el('div', 'drop-front', drop.front || '（空）'));
@@ -1316,7 +1320,6 @@
     const totals = (map && map.totals) || {};
     $('tabMapCount').textContent = totals.points || 0;
     if (!hasMap) return;
-    const kindNames = { point: '要点简答', quote: '原文填空', distinguish: '易混辨析', time: '时间线' };
     const summary = el('div', 'map-summary');
     const chips = [
       ['计划知识点', totals.points || 0, ''],
@@ -1332,7 +1335,7 @@
     }
     const byKind = totals.by_kind || {};
     for (const [kind, count] of Object.entries(byKind)) {
-      summary.appendChild(el('span', 'map-chip kind', `${kindNames[kind] || kind} ${count}`));
+      summary.appendChild(el('span', 'map-chip kind', `${KIND_LABELS[kind] || kind} ${count}`));
     }
     view.appendChild(summary);
 
@@ -1350,7 +1353,7 @@
         const card = el('article', `map-point ${point.status || 'rejected'} ${point.importance || ''}`.trim());
         const top = el('div', 'map-point-top');
         top.appendChild(el('span', `map-priority ${point.importance || ''}`.trim(), point.importance === 'core' ? '核心必背' : '重要理解'));
-        top.appendChild(el('span', `kind-badge kind-${point.kind}`, kindNames[point.kind] || point.kind));
+        top.appendChild(el('span', `kind-badge kind-${point.kind}`, KIND_LABELS[point.kind] || point.kind));
         top.appendChild(el('span', `map-card-state ${point.status || 'rejected'}`, point.status === 'ready' ? '✓ 已制卡' : '未生成卡片'));
         card.appendChild(top);
         card.appendChild(el('h4', 'map-topic', point.topic || ''));
@@ -1876,7 +1879,10 @@
       updateAdvancedHint();
       updateControls();
       closeModelConfig();
-      if (updated.warning) showToast(`配置已保存，但真实生成尚不可用：${updated.warning}`, true);
+      if (updated.config_warnings && updated.config_warnings.length) {
+        showBanner(updated.config_warnings.join(' '));
+        showToast(`配置已保存；${updated.config_warnings[0]}`, true);
+      } else if (updated.warning) showToast(`配置已保存，但真实生成尚不可用：${updated.warning}`, true);
       else showToast('模型配置已保存，下个生成任务生效');
     } catch (err) {
       note.textContent = err.message;
