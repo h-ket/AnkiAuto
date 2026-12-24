@@ -4,6 +4,19 @@ All notable changes to AnkiAuto are recorded here as a personal project history.
 The repository, CLI, and Web share one product version. Annotated version tags
 mark source snapshots; a tag does not imply a GitHub Release.
 
+## AnkiAuto v0.3.1 — 2026-12-24
+
+### Fixed
+
+- Real politics phase-1 planning is now the server-side default whenever the
+  Web client omits `staged_plan`; only an explicit `staged_plan: false` keeps
+  the legacy one-step API path. This prevents stale/cached pages or old API
+  callers from skipping human knowledge-point selection.
+- Web button and footnote explicitly distinguish “生成知识计划（暂不制卡）”
+  from approval and final card generation. Restarting the local server is
+  required to load the new backend; refreshing an existing stale page alone
+  is not enough.
+
 ## AnkiAuto v0.3.0 — 2026-12-24
 
 ### Added

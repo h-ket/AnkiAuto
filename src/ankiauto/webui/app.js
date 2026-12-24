@@ -398,7 +398,10 @@
     $('previewBtn').classList.toggle('busy', state.previewLoading);
     $('buildBtn').classList.toggle('busy', state.busy);
     $('previewBtnLabel').textContent = state.previewLoading ? '正在切块…' : '预览切块';
-    $('buildBtnLabel').textContent = state.busy ? '正在生成…' : (mock ? '开始离线演示' : '生成 Anki 卡片');
+    if (state.busy) $('buildBtnLabel').textContent = state.planDoc ? '等待选择知识点' : '正在处理…';
+    else if (mock) $('buildBtnLabel').textContent = '开始离线演示';
+    else if (state.profile === 'politics') $('buildBtnLabel').textContent = '① 生成知识计划（暂不制卡）';
+    else $('buildBtnLabel').textContent = '生成 Anki 卡片';
 
     $('dropzone').classList.toggle('busy', locked);
     $('zoteroOpenBtn').disabled = locked;

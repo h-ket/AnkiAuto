@@ -223,7 +223,7 @@ def test_web_second_pass_reviews_dropped_card_and_rebuilds_outputs(tmp_path, mon
         status, _, body = _json(
             base,
             "/api/jobs",
-            {"upload_ids": [upload_id], "profile": "politics", "format": "both", "mock": False},
+        {"upload_ids": [upload_id], "profile": "politics", "format": "both", "mock": False, "staged_plan": False},
         )
         assert status == 202
         job_id = json.loads(body)["job_id"]

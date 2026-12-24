@@ -57,7 +57,7 @@ def test_staged_web_job_generates_plan_then_only_selected_points_become_cards(tm
         status, _, raw = _req(base, "/api/uploads?filename=politics.md", method="POST", data="# 唯物史观\n\n社会存在决定社会意识，社会意识具有反作用。".encode("utf-8"), headers={"Content-Type": "application/octet-stream"})
         assert status == 201
         upload_id = json.loads(raw)["id"]
-        payload = {"upload_ids": [upload_id], "profile": "politics", "format": "both", "mock": False, "staged_plan": True, "no_cache": True}
+        payload = {"upload_ids": [upload_id], "profile": "politics", "format": "both", "mock": False, "no_cache": True}
         status, _, raw = _req(base, "/api/jobs", method="POST", data=json.dumps(payload).encode(), headers={"Content-Type": "application/json"})
         assert status == 202, raw
         job_id = json.loads(raw)["job_id"]

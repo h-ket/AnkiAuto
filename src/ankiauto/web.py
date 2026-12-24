@@ -1541,7 +1541,10 @@ class _Handler(BaseHTTPRequestHandler):
         mock = data.get("mock", False)
         if not isinstance(mock, bool):
             raise ApiError(400, "mock 必须是布尔值")
-        staged_plan = data.get("staged_plan", False)
+        effective_mock = bool(mock or os.environ.get(MOCK_ENV) == "1")
+        # Real politics always goes through human knowledge-point selection by
+        # default; explicit false remains available for legacy API clients.
+        staged_plan = data.get("staged_plan", profile == "politics" and not effective_mock)
         if not isinstance(staged_plan, bool):
             raise ApiError(400, "staged_plan 必须是布尔值")
         no_cache = data.get("no_cache", False)
