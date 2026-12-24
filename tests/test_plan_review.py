@@ -1,0 +1,113 @@
+from __future__ import annotations
+
+import json
+import threading
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+from ankiauto import service
+from ankiauto.models import Card, Chunk, KnowledgePoint, ChunkResult
+from ankiauto.web import AnkiAutoHTTPServer, serialize_plan
+
+ROOT = Path(__file__).resolve().parent.parent
+TOKEN = "plan-review-test-token"
+POINT_A = KnowledgePoint(id="p1", topic="保留考点", statement="社会存在决定社会意识", kind="point", importance="core", why="核心原理", route_reason="适合要点简答", evidence="社会存在决定社会意识", source="politics.md", chunk=0)
+POINT_B = KnowledgePoint(id="p2", topic="待移除考点", statement="社会意识具有反作用", kind="point", importance="important", why="理解", route_reason="也能简答", evidence="社会意识具有反作用", source="politics.md", chunk=0)
+
+
+def _req(base: str, path: str, *, method="GET", data=None, headers=None, token=True):
+    merged = dict(headers or {})
+    if token:
+        merged["X-AnkiAuto-Token"] = TOKEN
+    request = urllib.request.Request(base + path, data=data, method=method, headers=merged)
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            return response.status, dict(response.headers), response.read()
+    except urllib.error.HTTPError as exc:
+        return exc.code, dict(exc.headers), exc.read()
+
+
+def test_staged_web_job_generates_plan_then_only_selected_points_become_cards(tmp_path, monkeypatch):
+    monkeypatch.setenv("ANKIAUTO_API_KEY", "dummy-staged-test-key")
+    monkeypatch.setattr("ankiauto.config.config_path", lambda: tmp_path / "absent-user.toml")
+    planned_points: list[list[KnowledgePoint]] = []
+    card_calls: list[list[str]] = []
+
+    def fake_plan(cfg, chunk):
+        points = [POINT_A, POINT_B]
+        planned_points.append(points)
+        return points, [{"topic": "背景", "reason": "无考点"}], "唯物史观", "实践"
+
+    def fake_cards(cfg, chunk, points):
+        card_calls.append([point.id for point in points])
+        return [Card(kind="point", front=f"人工选择的{point.topic}是什么？", back=point.statement, fields={"_kp_id": point.id, "_expected_kind": "point", "_kp_topic": point.topic, "_kp_importance": point.importance}) for point in points]
+
+    monkeypatch.setattr(service, "plan_politics_chunk", fake_plan)
+    monkeypatch.setattr(service, "write_planned_cards", fake_cards)
+    monkeypatch.setattr(service, "validate_all", lambda cards, chunk, profile: (cards, []))
+    root = tmp_path / "app"
+    root.mkdir()
+    server = AnkiAutoHTTPServer(("127.0.0.1", 0), root=root, token=TOKEN, quiet=True)
+    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.03}, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{server.server_port}"
+    try:
+        status, _, raw = _req(base, "/api/uploads?filename=politics.md", method="POST", data="# 唯物史观\n\n社会存在决定社会意识，社会意识具有反作用。".encode("utf-8"), headers={"Content-Type": "application/octet-stream"})
+        assert status == 201
+        upload_id = json.loads(raw)["id"]
+        payload = {"upload_ids": [upload_id], "profile": "politics", "format": "both", "mock": False, "staged_plan": True, "no_cache": True}
+        status, _, raw = _req(base, "/api/jobs", method="POST", data=json.dumps(payload).encode(), headers={"Content-Type": "application/json"})
+        assert status == 202, raw
+        job_id = json.loads(raw)["job_id"]
+        deadline = time.time() + 8
+        while time.time() < deadline:
+            status, _, raw = _req(base, f"/api/jobs/{job_id}")
+            snap = json.loads(raw)
+            if snap["status"] in ("awaiting_review", "failed"):
+                break
+            time.sleep(0.03)
+        assert snap["status"] == "awaiting_review", snap
+        assert snap["plan_ready"] is True and snap["result_ready"] is False
+        assert card_calls == []
+
+        status, _, raw = _req(base, f"/api/jobs/{job_id}/plan")
+        assert status == 200
+        data = json.loads(raw)
+        plan = data["plan"]
+        assert plan["point_count"] == 2 and plan["sections"][0]["points"][0]["id"] == "p1"
+        assert [output["name"] for output in data["files"]] == ["知识计划.md", "知识计划.json"]
+        assert all(output["role"] == "intermediate" and output["preview_url"] for output in data["files"])
+        status, _, raw = _req(base, data["files"][0]["preview_url"])
+        assert status == 200 and "待确认" in json.loads(raw)["content"] and "保留考点" in json.loads(raw)["content"]
+        status, _, raw = _req(base, data["files"][1]["preview_url"])
+        assert status == 200 and json.loads(json.loads(raw)["content"])["sections"][0]["points"][0]["id"] == "p1"
+
+        invalid = _req(base, f"/api/jobs/{job_id}/plan/approve", method="POST", data=json.dumps({"selections": [["not-in-plan"]]}).encode(), headers={"Content-Type": "application/json"})
+        assert invalid[0] == 400
+        status, _, raw = _req(base, f"/api/jobs/{job_id}/plan/approve", method="POST", data=json.dumps({"selections": [["p1"]]}).encode(), headers={"Content-Type": "application/json"})
+        assert status == 202, raw
+        deadline = time.time() + 8
+        while time.time() < deadline:
+            status, _, raw = _req(base, f"/api/jobs/{job_id}")
+            snap = json.loads(raw)
+            if snap["status"] in ("succeeded", "partial", "failed"):
+                break
+            time.sleep(0.03)
+        assert snap["status"] == "succeeded", snap
+        assert card_calls == [["p1"]]
+        status, _, raw = _req(base, f"/api/jobs/{job_id}/result")
+        result = json.loads(raw)
+        assert len(result["cards"]) == 1 and result["cards"][0]["fields"]["_kp_id"] == "p1"
+        assert result["summary"]["accepted"] == 1
+        section = result["study_map"]["sections"][0]
+        assert [point["id"] for point in section["points"]] == ["p1"]
+        assert any(item["topic"] == "待移除考点" and "人工审核未选入" in item["reason"] for item in section["skipped"])
+        names = [output["name"] for output in result["outputs"]]
+        assert "知识计划.md" in names and "知识计划.json" in names and any(name.endswith(".学习地图.md") for name in names)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+        server.cleanup()

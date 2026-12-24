@@ -4,6 +4,23 @@ All notable changes to AnkiAuto are recorded here as a personal project history.
 The repository, CLI, and Web share one product version. Annotated version tags
 mark source snapshots; a tag does not imply a GitHub Release.
 
+## AnkiAuto v0.3.0 — 2026-12-24
+
+### Added
+
+- Human knowledge-point selection for real politics jobs in the local Web
+  workbench. Stage 1 generates only a temporary `知识计划.md` / `知识计划.json`
+  and stops at `awaiting_review`; the page shows raw plan files plus checkbox
+  controls for every candidate point. Only explicit confirmation starts the
+  card model calls, using the selected ids as the approved plan. Unselected
+  points are recorded as manually excluded in the final study map.
+- API endpoints `GET /api/jobs/<id>/plan` and
+  `POST /api/jobs/<id>/plan/approve`; stale/changed plan selections are rejected.
+- Plan and final exports share the intermediate-file viewer; CLI, mock and
+  non-politics Web flows keep one-step generation.
+- Post-generation secondary review remains separate: it reviews actual card
+  wording/validity and does not select knowledge points.
+
 ## AnkiAuto v0.2.3 — 2026-12-24
 
 ### Added

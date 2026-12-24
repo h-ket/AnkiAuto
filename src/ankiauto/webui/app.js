@@ -52,6 +52,11 @@
     lastBuildPayload: null,
     pausePending: false,
     configSaving: false,
+    planDoc: null,
+    planFiles: null,
+    planJobId: null,
+    planSelected: null,
+    planSubmitting: false,
   };
   let uploadSeq = 0;
   let zoteroSearchTimer = null;
@@ -478,6 +483,7 @@
     state.auditApplying = null;
     state.auditIgnored = new Set();
     state.pausePending = false;
+    resetPlanReview();
     state.busy = true;
     state.result = null;
     state.resultTab = 'cards';
@@ -497,6 +503,7 @@
       limit: limitRaw === '' ? null : Number(limitRaw),
       mock,
       no_cache: $('noCacheCheck').checked,
+      staged_plan: state.profile === 'politics' && !mock,
     };
     state.lastBuildPayload = payload;
     state.job = {
@@ -573,6 +580,10 @@
       state.pollFailures = 0;
       if (!['paused', 'succeeded', 'partial', 'failed'].includes(snap.status)) state.pausePending = false;
       renderProgress();
+      if (snap.status === 'awaiting_review') {
+        await loadPlanReview(jobId, snap);
+        return;
+      }
       if (['succeeded', 'partial', 'failed'].includes(snap.status)) {
         if (snap.result_ready) {
           const result = await api(`/api/jobs/${encodeURIComponent(jobId)}/result`);
@@ -669,6 +680,10 @@
           ? `并发 ${job.concurrency || 3} · ${activeRows.length} 块正在请求模型`
           : (active && active.cached ? '命中缓存，无需重新请求' : '等待模型返回…');
       }
+    } else if (status === 'awaiting_review') {
+      iconKind = 'paused';
+      title = '知识计划已生成，等待人工确认';
+      note = '请在下方勾选要保留的知识点，再点击「确认并生成卡片」';
     } else if (status === 'paused') {
       iconKind = 'paused';
       title = '已暂停生成';
@@ -871,8 +886,12 @@
         label.appendChild(document.createTextNode('下载 .csv'));
         label.appendChild(el('small', '', '表格审阅'));
       } else if (output.kind === 'md') {
-        label.appendChild(document.createTextNode('下载学习地图'));
-        label.appendChild(el('small', '', '中间资料 · 不导入 Anki'));
+        if (output.name.includes('学习地图')) {
+          label.appendChild(document.createTextNode('下载学习地图'));
+          label.appendChild(el('small', '', '中间资料 · 不导入 Anki'));
+        } else {
+          label.appendChild(document.createTextNode(`下载 ${output.name}`));
+        }
       } else {
         label.textContent = `下载 ${output.name}`;
       }
@@ -1431,6 +1450,157 @@
     $('tabFiles').setAttribute('aria-selected', tab === 'files' ? 'true' : 'false');
   }
 
+  function resetPlanReview() {
+    state.planDoc = null;
+    state.planFiles = null;
+    state.planJobId = null;
+    state.planSelected = null;
+    state.planSubmitting = false;
+    $('planReviewPanel').classList.add('hidden');
+    $('planReviewList').replaceChildren();
+    $('planRawContent').replaceChildren();
+    $('planReviewError').classList.add('hidden');
+    $('planApproveBtn').textContent = '确认并生成卡片';
+  }
+
+  function selectedPlanCount() {
+    return (state.planSelected || []).reduce((total, group) => total + group.size, 0);
+  }
+
+  function updatePlanReviewControls() {
+    const count = selectedPlanCount();
+    $('planSelectedCount').textContent = `已选 ${count} 条`;
+    $('planApproveBtn').disabled = state.planSubmitting || count === 0;
+    $('planSelectAllBtn').disabled = state.planSubmitting;
+    $('planSelectNoneBtn').disabled = state.planSubmitting;
+    $('planRestartBtn').disabled = state.planSubmitting;
+  }
+
+  function renderPlanReview() {
+    const plan = state.planDoc;
+    const list = $('planReviewList');
+    list.replaceChildren();
+    if (!plan || !state.planSelected) return;
+    $('planReviewSubtitle').textContent = `共 ${plan.total} 个分块、${plan.point_count} 条候选知识点。只有勾选的知识点才会调用模型制卡；未勾选的记录为人工跳过。`;
+    for (const section of plan.sections) {
+      const group = state.planSelected[section.section - 1] || new Set();
+      const box = el('div', 'plan-section');
+      const head = el('div', 'plan-section-head');
+      head.appendChild(el('strong', '', section.heading || section.plan_title || section.label));
+      head.appendChild(el('span', '', `${section.label} · ${section.chars} 字符 · ${section.points.length} 条候选`));
+      box.appendChild(head);
+      if (!section.points.length) {
+        box.appendChild(el('div', 'plan-section-meta', '本节没有进入计划的知识点。'));
+      }
+      for (const point of section.points) {
+        const label = el('label', `plan-point${group.has(point.id) ? '' : ' excluded'}`);
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
+        checkbox.checked = group.has(point.id);
+        checkbox.dataset.planSection = String(section.section);
+        checkbox.dataset.planPoint = point.id;
+        label.appendChild(checkbox);
+        const body = el('span', 'plan-point-body');
+        const title = el('span', 'plan-point-title');
+        title.appendChild(el('span', `kind-badge ${point.kind}`, KIND_LABELS[point.kind] || point.kind));
+        title.appendChild(el('span', '', `${point.importance === 'core' ? '核心必背' : '重要理解'} · ${point.topic}`));
+        body.appendChild(title);
+        body.appendChild(el('span', 'plan-point-meta', `学什么：${point.statement}`));
+        body.appendChild(el('span', 'plan-point-meta', `为什么值得学：${point.why}`));
+        body.appendChild(el('span', 'plan-point-reason', `卡型理由：${point.route_reason}`));
+        body.appendChild(el('span', 'plan-point-evidence', `原文依据：${point.evidence}`));
+        label.appendChild(body);
+        box.appendChild(label);
+      }
+      list.appendChild(box);
+    }
+    updatePlanReviewControls();
+  }
+
+  async function loadPlanRawFiles(jobId, files) {
+    const wrap = $('planRawContent');
+    wrap.replaceChildren();
+    for (const output of files || []) {
+      if (!output.preview_url) continue;
+      const card = el('div', 'plan-raw-file');
+      const head = el('div', 'plan-raw-file-head');
+      head.appendChild(el('span', '', `${output.name} · ${formatBytes(output.size)}`));
+      const download = el('button', 'btn-soft btn-small plan-file-download');
+      download.type = 'button';
+      download.textContent = '下载';
+      download.dataset.url = output.url;
+      download.dataset.name = output.name;
+      head.appendChild(download);
+      const preview = el('pre', '', '正在读取中间文件…');
+      card.appendChild(head);
+      card.appendChild(preview);
+      wrap.appendChild(card);
+      try {
+        const data = await api(output.preview_url);
+        if (state.planJobId === jobId) preview.textContent = data.content || '（文件为空）';
+      } catch (err) {
+        if (state.planJobId === jobId) preview.textContent = `无法读取：${err.message}`;
+      }
+    }
+  }
+
+  async function loadPlanReview(jobId, snap) {
+    if (state.planJobId !== jobId || !state.planDoc) {
+      try {
+        const data = await api(`/api/jobs/${encodeURIComponent(jobId)}/plan`);
+        if (!state.job || state.job.id !== jobId) return;
+        state.planJobId = jobId;
+        state.planDoc = data.plan;
+        state.planFiles = data.files || [];
+        state.planSelected = data.plan.sections.map((section) => new Set(section.points.map((point) => point.id)));
+        $('planReviewError').classList.add('hidden');
+        renderPlanReview();
+        $('planReviewPanel').classList.remove('hidden');
+        loadPlanRawFiles(jobId, state.planFiles);
+        if ($('planReviewPanel').scrollIntoView) $('planReviewPanel').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      } catch (err) {
+        showToast(`无法读取待确认的知识计划：${err.message}`, true);
+        schedulePoll(jobId, 900);
+      }
+    }
+  }
+
+  async function approvePlan() {
+    const job = state.job;
+    const plan = state.planDoc;
+    if (!job || !job.id || !plan || !state.planSelected || state.planSubmitting) return;
+    const selections = plan.sections.map((section) => Array.from(state.planSelected[section.section - 1] || []));
+    if (!selections.some((group) => group.length)) {
+      showToast('请至少勾选一条知识点，或放弃本次计划', true);
+      return;
+    }
+    const chosenCount = selectedPlanCount();
+    state.planSubmitting = true;
+    $('planReviewError').classList.add('hidden');
+    updatePlanReviewControls();
+    $('planApproveBtn').textContent = '正在确认…';
+    try {
+      await api(`/api/jobs/${encodeURIComponent(job.id)}/plan/approve`, { method: 'POST', jsonBody: { selections } });
+      if (!state.job || state.job.id !== job.id) return;
+      state.planSubmitting = false;
+      state.busy = true;
+      state.job.status = 'running';
+      state.job.phase = 'generating';
+      state.job.plan_ready = false;
+      resetPlanReview();
+      renderProgress();
+      updateControls();
+      showToast(`已按选中的 ${chosenCount} 条知识点开始生成卡片`);
+      schedulePoll(job.id, 150);
+    } catch (err) {
+      state.planSubmitting = false;
+      $('planApproveBtn').textContent = '确认并生成卡片';
+      updatePlanReviewControls();
+      $('planReviewError').textContent = `无法开始制卡：${err.message}`;
+      $('planReviewError').classList.remove('hidden');
+    }
+  }
+
   async function renderIntermediateFiles(result) {
     const tab = $('tabFiles');
     const wrap = $('intermediateFiles');
@@ -1444,7 +1614,8 @@
       const head = el('div', 'intermediate-file-head');
       const info = el('div', 'intermediate-file-info');
       info.appendChild(el('strong', 'intermediate-file-name', output.name));
-      const meta = el('span', 'intermediate-file-meta', `Markdown 中间文件 · ${formatBytes(output.size)} · 不导入 Anki`);
+      const typeLabel = output.kind === 'json' ? 'JSON 结构化中间文件' : (output.kind === 'md' ? 'Markdown 中间文件' : '文本中间文件');
+      const meta = el('span', 'intermediate-file-meta', `${typeLabel} · ${formatBytes(output.size)} · 不导入 Anki`);
       info.appendChild(meta);
       head.appendChild(info);
       const download = el('button', 'btn-soft btn-small intermediate-download');
@@ -2054,6 +2225,38 @@
     $('tabFiles').addEventListener('click', () => { state.resultTab = 'files'; applyResultTab(); });
     $('intermediateFiles').addEventListener('click', (event) => {
       const button = event.target.closest('.intermediate-download');
+      if (button && !button.disabled) downloadOutput(button);
+    });
+    $('planSelectAllBtn').addEventListener('click', () => {
+      if (!state.planDoc) return;
+      state.planSelected = state.planDoc.sections.map((section) => new Set(section.points.map((point) => point.id)));
+      renderPlanReview();
+    });
+    $('planSelectNoneBtn').addEventListener('click', () => {
+      if (!state.planDoc) return;
+      state.planSelected = state.planDoc.sections.map(() => new Set());
+      renderPlanReview();
+    });
+    $('planApproveBtn').addEventListener('click', approvePlan);
+    $('planRestartBtn').addEventListener('click', () => {
+      if (state.lastBuildPayload && !state.planSubmitting) {
+        clearTimeout(state.pollTimer);
+        showToast('已放弃当前知识计划，重新读取材料并生成计划');
+        doBuild(state.lastBuildPayload);
+      }
+    });
+    $('planReviewList').addEventListener('change', (event) => {
+      const checkbox = event.target.closest('input[data-plan-point]');
+      if (!checkbox || !state.planSelected) return;
+      const group = state.planSelected[Number(checkbox.dataset.planSection) - 1];
+      if (!group) return;
+      if (checkbox.checked) group.add(checkbox.dataset.planPoint);
+      else group.delete(checkbox.dataset.planPoint);
+      checkbox.closest('.plan-point').classList.toggle('excluded', !checkbox.checked);
+      updatePlanReviewControls();
+    });
+    $('planRawContent').addEventListener('click', (event) => {
+      const button = event.target.closest('.plan-file-download');
       if (button && !button.disabled) downloadOutput(button);
     });
     $('resultActions').addEventListener('click', (event) => {

@@ -212,6 +212,33 @@
       <div id="chunkProgressList" class="chunk-list"></div>
     </section>
 
+    <!-- 人工知识点选择：先生成中间计划，确认后才制卡 -->
+    <section id="planReviewPanel" class="card panel hidden" aria-live="polite">
+      <div class="panel-head">
+        <div class="panel-heading">
+          <span class="panel-icon icon-amber" aria-hidden="true">?</span>
+          <div>
+            <h2 id="planReviewTitle">知识计划已生成，等待你选择知识点</h2>
+            <p id="planReviewSubtitle">勾选真正需要复习的知识点；只有被选中的知识点才会调用模型生成卡片。</p>
+          </div>
+        </div>
+        <div class="progress-side"><span id="planSelectedCount" class="elapsed">已选 0 条</span></div>
+      </div>
+      <div class="plan-actions">
+        <button id="planSelectAllBtn" class="btn btn-ghost btn-small" type="button">全选</button>
+        <button id="planSelectNoneBtn" class="btn btn-ghost btn-small" type="button">全不选</button>
+        <button id="planApproveBtn" class="btn btn-primary btn-small" type="button">确认并生成卡片</button>
+        <button id="planRestartBtn" class="btn btn-ghost btn-small" type="button">放弃并重新开始</button>
+      </div>
+      <p id="planReviewError" class="alert-inline hidden" role="alert"></p>
+      <div id="planReviewList" class="plan-review-list"></div>
+      <details id="planRawFiles" class="plan-raw-files">
+        <summary>查看本次生成的中间文件原文</summary>
+        <div id="planRawContent" class="plan-raw-content"></div>
+      </details>
+      <p class="plan-footnote">确认后，卡片阶段只使用你勾选的知识点及原文依据；未选中的条目会以“人工审核未选入本次制卡”记录。生成后的「二次校验 / 调整」仍只复核实际卡片的措辞与质量。</p>
+    </section>
+
     <!-- 结果 -->
     <section id="resultsPanel" class="card results hidden" aria-live="polite">
       <div class="results-head">

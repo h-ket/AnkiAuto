@@ -34,7 +34,10 @@ from .politics_pipeline import build_study_map, render_study_guide
 from .profiles import PROFILES
 from .review import audit_chunk, interpret_audit
 from .runtime import RunControl
-from .service import BuildError, BuildOutcome, build_cards, check_ready, planned_outputs
+from .service import (
+    BuildError, BuildOutcome, PlanOutcome, build_cards, build_cards_from_plan,
+    build_plan, check_ready, planned_outputs, render_plan_markdown,
+)
 from .validate import reason_label, validate
 from .zotero import ZoteroClient, ZoteroError
 from .version import API_VERSION, APP_VERSION
@@ -153,6 +156,38 @@ def serialize_outcome(job_id: str, outcome: BuildOutcome) -> dict[str, Any]:
     }
 
 
+def serialize_plan(job_id: str, plan: PlanOutcome) -> dict[str, Any]:
+    return {
+        "format": 1,
+        "profile": "politics",
+        "deck": plan.deck_name,
+        "model": str(plan.cfg.get("model", "")),
+        "elapsed": round(plan.elapsed, 2),
+        "total": plan.total,
+        "point_count": sum(len(section["points"]) for section in plan.sections),
+        "sections": plan.sections,
+    }
+
+
+def _output_meta(job_id: str, index: int, path: Path) -> dict[str, Any]:
+    kind = path.suffix.lower().lstrip(".")
+    output: dict[str, Any] = {
+        "index": index, "name": path.name, "kind": kind,
+        "size": path.stat().st_size, "url": f"/api/jobs/{job_id}/files/{index}",
+    }
+    if path.suffix.lower() in PREVIEW_SUFFIXES:
+        output["role"] = "intermediate"
+        output["preview_url"] = f"/api/jobs/{job_id}/files/{index}/text"
+    return output
+
+
+def _append_intermediates(job: "Job", result: dict[str, Any], paths: list[Path]) -> None:
+    for path in job.intermediate_files:
+        index = len(paths)
+        paths.append(path)
+        result["outputs"].append(_output_meta(job.id, index, path))
+
+
 class Job:
     """Thread-safe progress + result state for one build."""
 
@@ -187,6 +222,10 @@ class Job:
         self.audit: dict[str, Any] = self._idle_audit()
         self.audit_refs: dict[str, dict[str, Any]] = {}
         self.control: RunControl | None = None
+        self.plan: dict[str, Any] | None = None
+        self.plan_outcome: PlanOutcome | None = None
+        self.plan_cfg: dict[str, Any] | None = None
+        self.intermediate_files: list[Path] = []
 
     @staticmethod
     def _idle_audit() -> dict[str, Any]:
@@ -334,6 +373,25 @@ class Job:
             if self.started_at is not None:
                 self.elapsed = self.finished_at - self.started_at
 
+    def complete_plan(self, plan: PlanOutcome, plan_doc: dict[str, Any], files: list[Path]) -> None:
+        with self._lock:
+            self.plan_outcome = plan
+            self.plan_cfg = dict(plan.cfg)
+            self.plan = plan_doc
+            self.intermediate_files = list(files)
+            self.file_paths = list(files)
+            self.outputs_meta = [_output_meta(self.id, index, path) for index, path in enumerate(files)]
+            self.started_at = time.time() - plan.elapsed
+            self.finished_at = time.time()
+            self.elapsed = plan.elapsed
+            self.total = plan.total
+            self.completed = plan.total
+            self.failed_chunks = 0
+            self.cached_chunks = sum(1 for row in self.chunks if row.get("cached"))
+            self.status = "awaiting_review"
+            self.phase = "plan_review"
+            self.error = None
+
     # -- read-only snapshots ------------------------------------------------ #
     def current_elapsed(self) -> float:
         with self._lock:
@@ -364,6 +422,7 @@ class Job:
                 "chunks": [dict(row) for row in self.chunks],
                 "error": self.error,
                 "result_ready": self.result is not None,
+                "plan_ready": self.plan is not None and self.result is None and self.status == "awaiting_review",
                 "summary": self.result["summary"] if self.result is not None else None,
                 "outputs": list(self.outputs_meta),
                 "audit": self.audit_snapshot_locked(),
@@ -516,6 +575,86 @@ class AnkiAutoHTTPServer(ThreadingHTTPServer):
             if not self.quiet:
                 traceback.print_exc()
             job.fail(f"内部错误：{type(exc).__name__}: {exc}")
+
+    def start_plan_job(
+        self, *, profile: str, fmt: str, cfg: dict, deck: str | None,
+        limit: int | None, no_cache: bool, inputs: list[Path],
+    ) -> Job:
+        job_id = secrets.token_hex(8)
+        output_dir = self.jobs_dir / job_id / "output"
+        output_dir.mkdir(parents=True, exist_ok=True)
+        job = Job(job_id, profile=profile, fmt=fmt, mock=False, cfg=cfg, deck=deck)
+        job.output_dir = output_dir
+        with self._state_lock:
+            self.jobs[job_id] = job
+        thread = threading.Thread(
+            target=self._run_plan_job, args=(job, inputs, dict(cfg), limit, no_cache),
+            name=f"ankiauto-plan-{job_id}", daemon=True,
+        )
+        thread.start()
+        return job
+
+    def _run_plan_job(self, job: Job, inputs: list[Path], cfg: dict, limit: int | None, no_cache: bool) -> None:
+        job.mark_running()
+        try:
+            plan = build_plan(
+                inputs, cfg, deck=job.deck_requested, limit=limit, no_cache=no_cache,
+                cache_root=self.root, output_dir=job.output_dir, notify=job.handle_event,
+            )
+            plan.cfg["_no_cache"] = no_cache
+            plan_doc = serialize_plan(job.id, plan)
+            md_path = job.output_dir / "知识计划.md"
+            json_path = job.output_dir / "知识计划.json"
+            md_path.write_text(render_plan_markdown(plan), encoding="utf-8")
+            json_path.write_text(json.dumps(plan_doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            job.complete_plan(plan, plan_doc, [md_path, json_path])
+        except BuildError as exc:
+            job.fail(str(exc))
+        except Exception as exc:  # noqa: BLE001
+            if not self.quiet:
+                traceback.print_exc()
+            job.fail(f"中间计划生成失败：{type(exc).__name__}: {exc}")
+
+    def start_cards_from_plan(self, job: Job, selections: list[list[str]]) -> bool:
+        with job._lock:
+            if job.status != "awaiting_review" or job.plan_outcome is None:
+                return False
+            job.status = "running"
+            job.phase = "generating"
+            job.error = None
+            job.started_at = time.time()
+            job.finished_at = None
+            job.elapsed = 0.0
+            job.failed_chunks = 0
+            job.cached_chunks = 0
+            job.failure_details = []
+        thread = threading.Thread(
+            target=self._run_cards_from_plan, args=(job, selections),
+            name=f"ankiauto-plan-cards-{job.id}", daemon=True,
+        )
+        thread.start()
+        return True
+
+    def _run_cards_from_plan(self, job: Job, selections: list[list[str]]) -> None:
+        try:
+            plan = job.plan_outcome
+            assert plan is not None
+            cfg = dict(job.plan_cfg or plan.cfg)
+            outcome = build_cards_from_plan(
+                plan, selections, fmt=job.format, deck=plan.deck_name,
+                no_cache=bool(job.plan_cfg and job.plan_cfg.get("_no_cache")),
+                cache_root=self.root, output_dir=job.output_dir, notify=job.handle_event,
+            )
+            result = serialize_outcome(job.id, outcome)
+            outputs = list(outcome.outputs)
+            _append_intermediates(job, result, outputs)
+            job.complete(outcome, result, outputs, job.output_dir)
+        except BuildError as exc:
+            job.fail(str(exc))
+        except Exception as exc:  # noqa: BLE001
+            if not self.quiet:
+                traceback.print_exc()
+            job.fail(f"按计划制卡失败：{type(exc).__name__}: {exc}")
 
     def start_audit(self, job: Job) -> None:
         thread = threading.Thread(
@@ -913,6 +1052,8 @@ class _Handler(BaseHTTPRequestHandler):
                         raise ApiError(404, "任务不存在（服务重启后旧任务会失效）")
                     if len(parts) == 4 and parts[3] == "audit":
                         self._handle_audit_start(job)
+                    elif len(parts) == 5 and parts[3] == "plan" and parts[4] == "approve":
+                        self._handle_plan_approve(job)
                     elif len(parts) == 4 and parts[3] == "pause":
                         self._handle_job_pause(job)
                     elif len(parts) == 4 and parts[3] == "resume":
@@ -991,6 +1132,11 @@ class _Handler(BaseHTTPRequestHandler):
                         raise ApiError(409, snap.get("error") or "任务失败，没有结果")
                     raise ApiError(409, "任务尚未完成")
                 self._send_json(200, result)
+                return
+            if len(parts) == 4 and parts[3] == "plan":
+                if job.plan is None:
+                    raise ApiError(404, "该任务没有待审核的中间计划")
+                self._send_json(200, {"plan": job.plan, "files": list(job.outputs_meta)})
                 return
             if len(parts) == 5 and parts[3] == "files":
                 try:
@@ -1395,6 +1541,9 @@ class _Handler(BaseHTTPRequestHandler):
         mock = data.get("mock", False)
         if not isinstance(mock, bool):
             raise ApiError(400, "mock 必须是布尔值")
+        staged_plan = data.get("staged_plan", False)
+        if not isinstance(staged_plan, bool):
+            raise ApiError(400, "staged_plan 必须是布尔值")
         no_cache = data.get("no_cache", False)
         if not isinstance(no_cache, bool):
             raise ApiError(400, "no_cache 必须是布尔值")
@@ -1430,6 +1579,15 @@ class _Handler(BaseHTTPRequestHandler):
         except BuildError as exc:
             raise ApiError(400, str(exc)) from exc
         inputs = [Path(meta["path"]) for meta in metas]
+        if staged_plan and profile == "politics" and not cfg["mock"]:
+            job = self.server.start_plan_job(
+                profile=profile, fmt=fmt, cfg=cfg, deck=deck,
+                limit=limit, no_cache=no_cache, inputs=inputs,
+            )
+            self._safe_json(202, {"job_id": job.id, "staged_plan": True})
+            return
+        if staged_plan and cfg["mock"]:
+            raise ApiError(400, "离线演示不支持人工审核计划；请取消离线演示或关闭分步计划")
         job = self.server.start_job(
             profile=profile,
             fmt=fmt,
@@ -1440,6 +1598,26 @@ class _Handler(BaseHTTPRequestHandler):
             inputs=inputs,
         )
         self._safe_json(202, {"job_id": job.id})
+
+    def _handle_plan_approve(self, job: Job) -> None:
+        data = self._read_json()
+        selections = data.get("selections")
+        if not isinstance(selections, list) or not all(
+            isinstance(item, list) and all(isinstance(value, str) for value in item) for item in selections
+        ):
+            raise ApiError(400, "selections 必须是每个分块对应的知识点 id 列表的列表")
+        with job._lock:
+            if job.status != "awaiting_review" or job.plan is None:
+                raise ApiError(409, "该任务当前不在等待人工确认计划的状态")
+            if len(selections) != len(job.plan["sections"]):
+                raise ApiError(400, "selections 与当前计划的分块数量不一致")
+            for section, chosen in zip(job.plan["sections"], selections):
+                valid = {point["id"] for point in section["points"]}
+                if len(set(chosen)) != len(chosen) or not set(chosen) <= valid:
+                    raise ApiError(400, "selections 包含不在当前计划中的知识点")
+        if not self.server.start_cards_from_plan(job, selections):
+            raise ApiError(409, "该任务当前不在等待人工确认计划的状态")
+        self._safe_json(202, {"job_id": job.id, "accepted_for_cards": True})
 
     # -- optional second-pass review --------------------------------------- #
     def _handle_audit_start(self, job: Job) -> None:
@@ -1578,9 +1756,12 @@ class _Handler(BaseHTTPRequestHandler):
 
             outcome.accepted = new_accepted
             outcome.dropped = new_dropped
-            outcome.outputs = outputs
+            base_outputs = list(outputs)
+            result_payload = serialize_outcome(job.id, outcome)
+            _append_intermediates(job, result_payload, outputs)
+            outcome.outputs = base_outputs
             job.file_paths = list(outputs)
-            job.result = serialize_outcome(job.id, outcome)
+            job.result = result_payload
             job.outputs_meta = job.result["outputs"]
             job.status = "partial" if outcome.failures else "succeeded"
             job.phase = "done"

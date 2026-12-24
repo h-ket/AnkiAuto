@@ -32,3 +32,13 @@ def test_web_results_have_visible_intermediate_file_tab_with_raw_content():
     assert "$('tabFiles').addEventListener('click'" in APP_JS
     assert "if (tab === 'files' && !hasFiles) tab = 'cards';" in APP_JS
     assert ".intermediate-file-content" in APP_CSS and "white-space: pre-wrap" in APP_CSS
+
+
+def test_web_has_manual_plan_review_before_generating_politics_cards():
+    assert 'id="planReviewPanel"' in INDEX_HTML and 'id="planApproveBtn"' in INDEX_HTML
+    assert 'id="planReviewList"' in INDEX_HTML and 'id="planRawContent"' in INDEX_HTML
+    assert "staged_plan: state.profile === 'politics' && !mock" in APP_JS
+    assert "if (snap.status === 'awaiting_review')" in APP_JS
+    assert "/plan/approve" in APP_JS and "state.planSelected" in APP_JS
+    assert "人工审核未选入本次制卡" in (ROOT / "src" / "ankiauto" / "service.py").read_text(encoding="utf-8")
+    assert ".plan-point input" in APP_CSS
