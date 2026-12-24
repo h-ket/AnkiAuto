@@ -47,3 +47,18 @@ def test_web_has_manual_plan_review_before_generating_politics_cards():
     assert "正在生成卡片 · 第" in APP_JS
     assert "提取 ${row.points} 条候选知识点" in APP_JS
     assert "job.stage || 'cards'" in APP_JS
+
+
+def test_web_uses_four_step_workflow_shell_and_two_pane_plan_review():
+    for step in (1, 2, 3, 4):
+        assert f'id="workflowStep{step}"' in INDEX_HTML and f'data-step="{step}"' in INDEX_HTML
+    assert 'id="previewBackBtn"' in INDEX_HTML and 'id="step2BuildBtn"' in INDEX_HTML
+    assert 'class="plan-workspace"' in INDEX_HTML and 'class="plan-confirm-dock"' in INDEX_HTML
+    assert 'id="planDockCount"' in INDEX_HTML
+    assert "state.workflowStep = step;" in APP_JS and "applyWorkflowStep();" in APP_JS
+    assert "classList.toggle('is-step-hidden'" in APP_JS
+    assert "&& Boolean(state.preview)" in APP_JS
+    assert "v0.4 workflow redesign" in APP_CSS
+    assert ".workflow-nav" in APP_CSS and "position: sticky" in APP_CSS
+    assert ".plan-workspace { display: grid;" in APP_CSS
+    assert "@media (max-width: 940px)" in APP_CSS

@@ -26,7 +26,7 @@
       </div>
       <div class="brand-text">
         <h1>AnkiAuto <span>本地工作台</span></h1>
-        <p>把讲义和笔记，变成可导入 Anki 的卡片</p>
+        <p>从材料到卡片，每一步由你确认</p>
       </div>
     </div>
     <div class="top-status">
@@ -41,7 +41,29 @@
   <main class="page">
     <div id="banner" class="banner hidden" role="alert"></div>
 
-    <div class="workspace">
+    <nav id="workflowNav" class="workflow-nav" aria-label="任务流程">
+      <button class="workflow-step active" type="button" data-step="1" id="workflowStep1" aria-current="step">
+        <span class="workflow-num">1</span>
+        <span class="workflow-copy"><b>材料与设置</b><small>导入文件、选择科目与规则</small></span>
+      </button>
+      <span class="workflow-link" aria-hidden="true"></span>
+      <button class="workflow-step" type="button" data-step="2" id="workflowStep2">
+        <span class="workflow-num">2</span>
+        <span class="workflow-copy"><b>检查切块</b><small>确认模型实际看到的原文</small></span>
+      </button>
+      <span class="workflow-link" aria-hidden="true"></span>
+      <button class="workflow-step" type="button" data-step="3" id="workflowStep3">
+        <span class="workflow-num">3</span>
+        <span class="workflow-copy"><b>选择知识点</b><small>查看临时中间文件并勾选</small></span>
+      </button>
+      <span class="workflow-link" aria-hidden="true"></span>
+      <button class="workflow-step" type="button" data-step="4" id="workflowStep4">
+        <span class="workflow-num">4</span>
+        <span class="workflow-copy"><b>制卡与结果</b><small>生成卡片、校验与下载</small></span>
+      </button>
+    </nav>
+
+    <div id="setupView" class="workspace workflow-view" data-view="setup">
       <!-- 01 材料 -->
       <section class="card upload-card">
         <div class="card-head">
@@ -153,7 +175,7 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="2.8"/></svg>
             <span id="previewBtnLabel">预览切块</span>
           </button>
-          <button id="buildBtn" type="button" class="btn btn-primary" disabled>
+          <button id="buildBtn" type="button" class="btn btn-primary setup-legacy-build" disabled>
             <span class="btn-spin" aria-hidden="true"></span>
             <span id="buildBtnLabel">生成 Anki 卡片</span>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg>
@@ -164,7 +186,7 @@
     </div>
 
     <!-- 预览 -->
-    <section id="previewPanel" class="card panel hidden" aria-live="polite">
+    <section id="previewPanel" class="card panel workflow-view hidden" aria-live="polite">
       <div class="panel-head">
         <div class="panel-heading">
           <span class="panel-icon icon-blue" aria-hidden="true">
@@ -180,10 +202,19 @@
         </button>
       </div>
       <div id="previewList" class="chunk-list"></div>
+      <div class="workflow-actions">
+        <button id="previewBackBtn" class="btn btn-ghost" type="button">← 返回材料与设置</button>
+        <span class="workflow-actions-note">确认标题和边界无误后，再进入下一阶段</span>
+        <button id="step2BuildBtn" class="btn btn-primary" type="button" disabled>
+          <span class="btn-spin" aria-hidden="true"></span>
+          <span id="step2BuildLabel">生成知识计划（暂不制卡）</span>
+          <span aria-hidden="true">→</span>
+        </button>
+      </div>
     </section>
 
     <!-- 进度 -->
-    <section id="progressPanel" class="card panel hidden" aria-live="polite">
+    <section id="progressPanel" class="card panel workflow-view hidden" aria-live="polite">
       <div class="panel-head">
         <div class="panel-heading">
           <span id="progressIcon" class="panel-icon icon-blue" aria-hidden="true"></span>
@@ -213,7 +244,7 @@
     </section>
 
     <!-- 人工知识点选择：先生成中间计划，确认后才制卡 -->
-    <section id="planReviewPanel" class="card panel hidden" aria-live="polite">
+    <section id="planReviewPanel" class="card panel workflow-view hidden" aria-live="polite">
       <div class="panel-head">
         <div class="panel-heading">
           <span class="panel-icon icon-amber" aria-hidden="true">?</span>
@@ -224,23 +255,32 @@
         </div>
         <div class="progress-side"><span id="planSelectedCount" class="elapsed">已选 0 条</span></div>
       </div>
-      <div class="plan-actions">
-        <button id="planSelectAllBtn" class="btn btn-ghost btn-small" type="button">全选</button>
-        <button id="planSelectNoneBtn" class="btn btn-ghost btn-small" type="button">全不选</button>
-        <button id="planApproveBtn" class="btn btn-primary btn-small" type="button">确认并生成卡片</button>
-        <button id="planRestartBtn" class="btn btn-ghost btn-small" type="button">放弃并重新开始</button>
+      <div class="plan-workspace">
+        <div class="plan-main">
+          <div class="plan-actions">
+            <button id="planSelectAllBtn" class="btn btn-ghost btn-small" type="button">全选</button>
+            <button id="planSelectNoneBtn" class="btn btn-ghost btn-small" type="button">全不选</button>
+            <button id="planRestartBtn" class="btn btn-ghost btn-small plan-restart" type="button">放弃并重新开始</button>
+          </div>
+          <p id="planReviewError" class="alert-inline hidden" role="alert"></p>
+          <div id="planReviewList" class="plan-review-list"></div>
+          <p class="plan-footnote">勾选只决定“学哪些知识点”，不会改写原文。确认后只为你保留的条目制卡；未选条目会记录为人工排除。生成后的「二次校验 / 调整」只复核实际卡片，不替代这里的人工选择。</p>
+        </div>
+        <aside class="plan-side">
+          <details id="planRawFiles" class="plan-raw-files" open>
+            <summary>本次生成的临时中间文件</summary>
+            <div id="planRawContent" class="plan-raw-content"></div>
+          </details>
+          <div class="plan-confirm-dock">
+            <div><small>阶段 1 已完成 · 暂未调用制卡模型</small><strong id="planDockCount">已选 0 条知识点</strong></div>
+            <button id="planApproveBtn" class="btn btn-primary" type="button">确认并生成卡片</button>
+          </div>
+        </aside>
       </div>
-      <p id="planReviewError" class="alert-inline hidden" role="alert"></p>
-      <div id="planReviewList" class="plan-review-list"></div>
-      <details id="planRawFiles" class="plan-raw-files">
-        <summary>查看本次生成的中间文件原文</summary>
-        <div id="planRawContent" class="plan-raw-content"></div>
-      </details>
-      <p class="plan-footnote">确认后，卡片阶段只使用你勾选的知识点及原文依据；未选中的条目会以“人工审核未选入本次制卡”记录。生成后的「二次校验 / 调整」仍只复核实际卡片的措辞与质量。</p>
     </section>
 
     <!-- 结果 -->
-    <section id="resultsPanel" class="card results hidden" aria-live="polite">
+    <section id="resultsPanel" class="card results workflow-view hidden" aria-live="polite">
       <div class="results-head">
         <div class="results-title-wrap">
           <span id="resultBadge" class="status-badge"></span>

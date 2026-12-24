@@ -57,6 +57,7 @@
     planJobId: null,
     planSelected: null,
     planSubmitting: false,
+    workflowStep: 1,
   };
   let uploadSeq = 0;
   let zoteroSearchTimer = null;
@@ -95,6 +96,52 @@
     if (s < 60) return `${s.toFixed(1)}s`;
     const m = Math.floor(s / 60);
     return `${m}m ${Math.round(s - m * 60)}s`;
+  }
+
+  // ── Guided workflow (setup → chunks → plan → cards/results) ──────────
+  function canVisitWorkflowStep(step) {
+    if (step === 1) return !state.busy && !state.planSubmitting;
+    if (step === 2) return Boolean(state.preview) && !state.busy;
+    if (step === 3) return Boolean(state.planDoc) || Boolean(state.job && state.job.stage === 'plan' && state.job.status !== 'failed' && state.job.status !== 'succeeded' && state.job.status !== 'partial');
+    if (step === 4) return Boolean(state.result) || Boolean(state.job && state.job.stage === 'cards' && !state.planDoc);
+    return false;
+  }
+
+  function applyWorkflowStep() {
+    const step = state.workflowStep;
+    const job = state.job;
+    const planPhase = Boolean(job && job.stage === 'plan');
+    const showProgress = Boolean(job) && (
+      (step === 3 && planPhase && (job.status !== 'awaiting_review' || !state.planDoc))
+      || (step === 4 && !planPhase && !state.result)
+    );
+    $('setupView').classList.toggle('is-step-hidden', step !== 1);
+    $('previewPanel').classList.toggle('is-step-hidden', step !== 2);
+    $('progressPanel').classList.toggle('is-step-hidden', !showProgress);
+    $('planReviewPanel').classList.toggle('is-step-hidden', !(step === 3 && state.planDoc));
+    $('resultsPanel').classList.toggle('is-step-hidden', !(step === 4 && state.result));
+    const completed = new Set();
+    if (step > 1 || state.preview) completed.add(1);
+    if (state.planDoc || (job && job.stage === 'cards') || state.result) completed.add(2);
+    if (state.result || (job && job.stage === 'cards' && step === 4)) completed.add(3);
+    for (const n of [1, 2, 3, 4]) {
+      const button = $(`workflowStep${n}`);
+      const active = n === step;
+      button.classList.toggle('active', active);
+      button.classList.toggle('done', completed.has(n) && !active);
+      button.disabled = !(active || canVisitWorkflowStep(n));
+      if (active) button.setAttribute('aria-current', 'step');
+      else button.removeAttribute('aria-current');
+    }
+  }
+
+  function setWorkflowStep(step, scroll = true) {
+    state.workflowStep = step;
+    applyWorkflowStep();
+    if (scroll) {
+      const nav = $('workflowNav');
+      if (nav && nav.scrollIntoView) nav.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
   }
 
   function showToast(message, isError) {
@@ -153,6 +200,7 @@
   async function init() {
     $('versionLabel').textContent = `v${APP_VERSION} · Web · API v${API_VERSION}`;
     bindEvents();
+    applyWorkflowStep();
     updateKeyNote();
     updateAdvancedHint();
     try {
@@ -390,18 +438,21 @@
     const uploading = state.uploads.some((item) => item.status === 'uploading');
     const mock = $('mockCheck').checked;
     const liveOk = Boolean(config && config.live_ready);
-    const canBuild = Boolean(config) && ready.length > 0 && !uploading && !locked && (mock || liveOk);
+    const canBuild = Boolean(config) && ready.length > 0 && !uploading && !locked && (mock || liveOk) && Boolean(state.preview);
     const canPreview = Boolean(config) && ready.length > 0 && !uploading && !locked;
 
     $('previewBtn').disabled = !canPreview;
     $('buildBtn').disabled = !canBuild;
+    $('step2BuildBtn').disabled = !canBuild;
     $('previewBtn').classList.toggle('busy', state.previewLoading);
     $('buildBtn').classList.toggle('busy', state.busy);
-    $('previewBtnLabel').textContent = state.previewLoading ? '正在切块…' : '预览切块';
+    $('previewBtnLabel').textContent = state.previewLoading ? '正在切块…' : '预览切块 · 下一步';
     if (state.busy) $('buildBtnLabel').textContent = state.planDoc ? '等待选择知识点' : '正在处理…';
     else if (mock) $('buildBtnLabel').textContent = '开始离线演示';
     else if (state.profile === 'politics') $('buildBtnLabel').textContent = '① 生成知识计划（暂不制卡）';
     else $('buildBtnLabel').textContent = '生成 Anki 卡片';
+    $('step2BuildLabel').textContent = state.busy ? '正在处理…' : (mock ? '开始离线演示' : (state.profile === 'politics' ? '生成知识计划（暂不制卡）' : '生成 Anki 卡片'));
+    $('step2BuildBtn').classList.toggle('busy', state.busy);
 
     $('dropzone').classList.toggle('busy', locked);
     $('zoteroOpenBtn').disabled = locked;
@@ -411,6 +462,7 @@
     for (const node of $('profileGrid').querySelectorAll('.profile-option')) node.disabled = locked;
     for (const node of $('sampleButtons').querySelectorAll('.sample-btn')) node.disabled = locked || uploading;
     for (const node of $('fileList').querySelectorAll('.file-remove')) node.disabled = locked;
+    applyWorkflowStep();
   }
 
   // ── Preview ──────────────────────────────────────────────────────────
@@ -432,6 +484,7 @@
       });
       state.preview = data;
       renderPreview();
+      setWorkflowStep(2);
       const panel = $('previewPanel');
       if (panel.scrollIntoView) panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     } catch (err) {
@@ -509,14 +562,16 @@
       staged_plan: state.profile === 'politics' && !mock,
     };
     state.lastBuildPayload = payload;
+    const willPlanFirst = Boolean(payload.staged_plan && !payload.mock);
     state.job = {
-      id: null, status: 'queued', phase: 'queued', profile: payload.profile, mock: Boolean(payload.mock),
+      id: null, status: 'queued', phase: 'queued', stage: willPlanFirst ? 'plan' : 'cards', profile: payload.profile, mock: Boolean(payload.mock),
       provider: state.config ? state.config.provider : '', model: state.config ? state.config.model : '',
       concurrency: payload.concurrency || (state.config ? state.config.concurrency : 3),
       elapsed: 0, total: 0, completed: 0, failed_chunks: 0, cached_chunks: 0, chunks: [], error: null,
       result_ready: false,
       audit: { status: 'idle', completed: 0, total: 0, cards_total: 0, error: null, summary: null, items: [] },
     };
+    setWorkflowStep(willPlanFirst ? 3 : 4);
     renderProgress();
     updateControls();
     try {
@@ -593,6 +648,7 @@
           if (!state.job || state.job.id !== jobId) return;
           state.result = result;
           state.busy = false;
+          setWorkflowStep(4, false);
           renderProgress();
           renderResults();
           updateControls();
@@ -659,6 +715,7 @@
     if (!job) {
       state.chunkListSignature = '';
       panel.classList.add('hidden');
+      applyWorkflowStep();
       return;
     }
     panel.classList.remove('hidden');
@@ -758,6 +815,7 @@
     }
 
     const list = $('chunkProgressList');
+    applyWorkflowStep();
     const chunkRows = job.chunks || [];
     // Polls refresh elapsed time every few hundred ms. Rebuild rows only when a
     // visible field changes so spinners/CSS animations and focus are not reset.
@@ -1484,10 +1542,12 @@
   function updatePlanReviewControls() {
     const count = selectedPlanCount();
     $('planSelectedCount').textContent = `已选 ${count} 条`;
+    $('planDockCount').textContent = `已选 ${count} 条知识点`;
     $('planApproveBtn').disabled = state.planSubmitting || count === 0;
     $('planSelectAllBtn').disabled = state.planSubmitting;
     $('planSelectNoneBtn').disabled = state.planSubmitting;
     $('planRestartBtn').disabled = state.planSubmitting;
+    applyWorkflowStep();
   }
 
   function renderPlanReview() {
@@ -1570,6 +1630,7 @@
         $('planReviewError').classList.add('hidden');
         renderPlanReview();
         $('planReviewPanel').classList.remove('hidden');
+        setWorkflowStep(3, false);
         loadPlanRawFiles(jobId, state.planFiles);
         if ($('planReviewPanel').scrollIntoView) $('planReviewPanel').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
       } catch (err) {
@@ -1602,6 +1663,7 @@
       state.job.phase = 'generating';
       state.job.plan_ready = false;
       resetPlanReview();
+      setWorkflowStep(4, false);
       renderProgress();
       updateControls();
       showToast(`已按选中的 ${chosenCount} 条知识点开始生成卡片`);
@@ -2211,7 +2273,16 @@
     $('buildBtn').addEventListener('click', () => doBuild());
     $('pauseJobBtn').addEventListener('click', () => setJobPaused(true));
     $('resumeJobBtn').addEventListener('click', () => setJobPaused(false));
-    $('previewCloseBtn').addEventListener('click', () => { state.preview = null; renderPreview(); });
+    $('previewCloseBtn').addEventListener('click', () => { state.preview = null; renderPreview(); setWorkflowStep(1); });
+    $('previewBackBtn').addEventListener('click', () => { setWorkflowStep(1); updateControls(); });
+    $('step2BuildBtn').addEventListener('click', () => doBuild());
+    for (const n of [1, 2, 3, 4]) {
+      $(`workflowStep${n}`).addEventListener('click', () => {
+        if ($(`workflowStep${n}`).disabled) return;
+        setWorkflowStep(n);
+        updateControls();
+      });
+    }
 
     $('modelConfigBtn').addEventListener('click', openModelConfig);
     $('modelConfigCloseBtn').addEventListener('click', closeModelConfig);

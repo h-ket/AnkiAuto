@@ -4,6 +4,23 @@ All notable changes to AnkiAuto are recorded here as a personal project history.
 The repository, CLI, and Web share one product version. Annotated version tags
 mark source snapshots; a tag does not imply a GitHub Release.
 
+## AnkiAuto v0.4.0 — 2026-12-24
+
+### Changed
+
+- Rebuilt the Web UI around a sticky four-step workflow rail: 材料与设置 /
+  检查切块 / 选择知识点 / 制卡与结果. Only the active phase is shown.
+- Setup keeps upload, subject, deck and format together; the old one-click
+  generate path from setup is hidden and must pass through chunk preview.
+  Returning to edit invalidates stale preview and downstream build controls.
+- The knowledge review phase is now a dedicated two-pane workspace: selectable
+  grouped points on the left, sticky raw intermediate files on the right, and
+  a dark confirmation dock showing selected count and phase-1-only status.
+- Added an editorial warm-paper visual system, compact top bar, clearer type
+  hierarchy, softer surfaces, and responsive stacked layouts for tablet/mobile.
+- Progress now cleanly separates phase 1 plan extraction from phase 2 card
+  generation; final results hide the completed progress panel.
+
 ## AnkiAuto v0.3.2 — 2026-12-24
 
 ### Fixed
