@@ -8,6 +8,7 @@ This is a guardrail, not a replacement for reviewing `git diff --cached`.
 from __future__ import annotations
 
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -25,10 +26,18 @@ SECRET_PATTERNS = {
 
 def main() -> int:
     problems: list[str] = []
-    for path in sorted(ROOT.rglob("*")):
+    try:
+        listed = subprocess.check_output(
+            ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+            cwd=ROOT,
+            stderr=subprocess.DEVNULL,
+        ).decode("utf-8")
+        paths = sorted(ROOT / relative for relative in listed.split("\0") if relative)
+    except (OSError, subprocess.CalledProcessError, UnicodeDecodeError):
+        # Public zip/source snapshots have no .git; scan the whole extracted tree.
+        paths = sorted(ROOT.rglob("*"))
+    for path in paths:
         rel = path.relative_to(ROOT)
-        if rel.parts[0] == ".git":
-            continue
         if any(part in FORBIDDEN_DIRS for part in rel.parts):
             if path.is_dir():
                 problems.append(f"local-only directory: {rel.as_posix()}")

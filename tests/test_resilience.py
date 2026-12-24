@@ -55,7 +55,7 @@ def test_truncated_reply_falls_back_to_smaller_pieces(tmp_path, monkeypatch):
         calls.append(len(text))
         if len(text) > 1500:
             raise LLMError("output truncated", code="truncated")
-        return [Card(kind="def", front=f"这段材料的要点{len(text)}是什么？", back="摘自该小段的要点", tags=["恢复"])]
+        return [Card(kind="def", front=f"第{len(calls)}个小分块的要点{len(text)}是什么？", back="摘自该小段的要点", tags=["恢复"])]
 
     monkeypatch.setattr(service, "generate_cards", fake_generate)
     paragraphs = "\n\n".join(f"第{i}段说明一个知识点，其中包含定义、条件和推导过程，需要认真理解。" * 8 for i in range(1, 7))

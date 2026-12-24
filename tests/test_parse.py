@@ -1,4 +1,6 @@
-from ankiauto.parse import chunk_text, load_chunks, normalize
+import re
+
+from ankiauto.parse import chunk_text, chunk_text_with_meta, load_chunks, normalize
 
 SAMPLE = """# 第一节
 
@@ -87,3 +89,43 @@ def test_markdown_heading_hierarchy_is_carried_to_following_chunk():
     assert chunks[0][1] == "第一章 / 第一节"
     assert all(heading == "第一章 / 第一节" for _piece, heading in chunks)
     assert Chunk(text="x", source=path.name, index=0).label == "unused.md#1"
+
+
+def test_heading_only_chain_never_becomes_a_standalone_model_task():
+    chunks = chunk_text_with_meta("# 第一章\n\n## 第一节\n\n### 小节\n\n正文内容。", max_chars=100)
+    assert len(chunks) == 1
+    piece, heading = chunks[0]
+    assert heading == "第一章 / 第一节 / 小节"
+    assert piece == "# 第一章\n## 第一节\n### 小节\n\n正文内容。"
+
+
+def test_long_section_repeats_active_heading_lines_on_every_continuation():
+    text = "# 第一章\n\n## 长节\n\n" + "这是完整句子，用来测试分块。" * 40
+    chunks = chunk_text_with_meta(text, max_chars=140)
+    assert len(chunks) > 3
+    for piece, heading in chunks:
+        assert heading == "第一章 / 长节"
+        assert piece.startswith("# 第一章\n## 长节\n\n")
+        assert len(piece) <= 140
+    bodies = "".join(piece.split("\n\n", 1)[1] for piece, _ in chunks)
+    assert bodies.replace("\n", "").replace(" ", "") == ("这是完整句子，用来测试分块。" * 40)
+
+
+def test_sentence_split_keeps_closing_quotes_and_english_abbreviations_in_one_piece():
+    paragraph = "这是一句带引号的话：“必须保留标点。”后面还有英文 e.g. example. Next sentence starts here. " * 6
+    text = "# 标题\n\n" + paragraph.strip()
+    chunks = chunk_text_with_meta(text, max_chars=135)
+    assert len(chunks) > 2
+    assert all(len(piece) <= 135 for piece, _heading in chunks)
+    for piece, _heading in chunks:
+        assert "“必须保留标点。”" in piece
+        assert "e.g. example." in piece
+    bodies = "".join(piece.split("\n\n", 1)[1] for piece, _heading in chunks)
+    assert re.sub(r"\s+", "", bodies) == re.sub(r"\s+", "", paragraph)
+
+
+def test_unbroken_formula_has_bounded_fallback_split_without_losing_characters():
+    text = "x" * 205
+    chunks = chunk_text_with_meta("# 公式\n\n" + text, max_chars=60)
+    assert len(chunks) >= 4 and all(len(piece) <= 60 for piece, _heading in chunks)
+    assert "".join(piece.split("\n\n", 1)[1] for piece, _heading in chunks) == text

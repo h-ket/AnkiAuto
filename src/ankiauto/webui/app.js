@@ -36,6 +36,7 @@
     previewLoading: false,
     job: null,
     result: null,
+    chunkListSignature: '',
     busy: false,
     pollTimer: null,
     pollFailures: 0,
@@ -613,6 +614,8 @@
   // ── Progress rendering ───────────────────────────────────────────────
   function setProgressIcon(kind) {
     const icon = $('progressIcon');
+    if (icon.dataset.kind === kind) return;
+    icon.dataset.kind = kind;
     icon.replaceChildren();
     icon.className = 'panel-icon';
     if (kind === 'running') {
@@ -640,6 +643,7 @@
     const panel = $('progressPanel');
     const job = state.job;
     if (!job) {
+      state.chunkListSignature = '';
       panel.classList.add('hidden');
       return;
     }
@@ -725,8 +729,17 @@
     }
 
     const list = $('chunkProgressList');
-    list.replaceChildren();
-    for (const row of job.chunks || []) {
+    const chunkRows = job.chunks || [];
+    // Polls refresh elapsed time every few hundred ms. Rebuild rows only when a
+    // visible field changes so spinners/CSS animations and focus are not reset.
+    const signature = `${job.id}|${chunkRows.map((row) => [
+      row.index, row.label, row.chars, row.status, row.kept || 0, row.dropped || 0,
+      row.points || 0, row.cached ? 1 : 0, row.recovered ? 1 : 0, row.error || '',
+    ].join('\x1f')).join('\x1e')}`;
+    if (signature === state.chunkListSignature) return;
+    state.chunkListSignature = signature;
+    const fragment = document.createDocumentFragment();
+    for (const row of chunkRows) {
       const rowEl = el('div', `chunk-row ${row.status}`);
       rowEl.appendChild(el('span', 'chunk-index', String(row.index).padStart(2, '0')));
       const main = el('div', 'chunk-main');
@@ -753,8 +766,9 @@
         resultWrap.appendChild(el('span', 'chunk-status failed', `失败：${row.error || '模型调用失败'}`));
       }
       rowEl.appendChild(resultWrap);
-      list.appendChild(rowEl);
+      fragment.appendChild(rowEl);
     }
+    list.replaceChildren(fragment);
   }
 
   // ── Results rendering ────────────────────────────────────────────────

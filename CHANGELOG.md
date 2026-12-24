@@ -4,6 +4,24 @@ All notable changes to AnkiAuto are recorded here as a personal project history.
 The repository, CLI, and Web share one product version. Annotated version tags
 mark source snapshots; a tag does not imply a GitHub Release.
 
+## AnkiAuto v0.2.2 — 2026-12-24
+
+### Fixed
+
+- Chunking no longer turns markdown/textbook heading-only chains into separate
+  model calls. Long sections repeat their active heading lines on every
+  continuation chunk, preserve full heading-path metadata, and split only at
+  paragraph, line or sentence boundaries without consuming closing quotes or
+  splitting English abbreviations such as `e.g.`.
+- Web progress polling now updates elapsed time and counters in place. Chunk
+  rows are rebuilt only when a visible row field changes, and the header
+  spinner is reused, eliminating list and spinner flicker during generation.
+
+### Documentation
+
+- Documented where the optional politics study map and model cache live, their
+  Web cleanup behavior, and why the per-launch local Web token exists.
+
 ## AnkiAuto v0.2.1 — 2026-12-23
 
 ### Fixed
