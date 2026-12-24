@@ -1053,6 +1053,13 @@ svg { display: block; }
 }
 
 /* ── Intermediate study map (never part of the Anki export) ─────────── */
+.intermediate-files { display: flex; flex-direction: column; gap: 14px; }
+.intermediate-file { border: 1px solid #dbe4ef; border-radius: 14px; background: #fff; overflow: hidden; box-shadow: 0 8px 22px -20px #334155; }
+.intermediate-file-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 11px 15px; background: #f8fafc; border-bottom: 1px solid #e2e8f0; }
+.intermediate-file-info { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.intermediate-file-name { font: 680 13px/1.45 var(--mono); color: #0f172a; overflow-wrap: anywhere; }
+.intermediate-file-meta { font-size: 11.5px; color: #64748b; }
+.intermediate-file-content { margin: 0; padding: 15px 17px; max-height: 520px; overflow: auto; color: #1e293b; background: #fff; font: 12.5px/1.8 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 2; }
 .map-intro { margin: 4px 0 14px; padding: 11px 13px; border-radius: 10px; background: #f0f9ff; border: 1px solid #bae6fd; color: #0c4a6e; font-size: 12px; line-height: 1.65; }
 .map-summary { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
 .map-chip { display: inline-flex; align-items: baseline; gap: 5px; padding: 5px 10px; border: 1px solid #e2e8f0; border-radius: 999px; background: #fff; color: #475569; font-size: 12px; }

@@ -4,6 +4,17 @@ All notable changes to AnkiAuto are recorded here as a personal project history.
 The repository, CLI, and Web share one product version. Annotated version tags
 mark source snapshots; a tag does not imply a GitHub Release.
 
+## AnkiAuto v0.2.3 — 2026-12-24
+
+### Added
+
+- Web results now include a visible **中间文件** tab listing intermediate
+  deliverables (currently the politics study-map Markdown) with file name,
+  size, download action, and read-only raw content preview loaded through the
+  authenticated `/api/jobs/<id>/files/<index>/text` endpoint. Binary files and
+  oversized text are rejected from inline preview; HTML-like characters are
+  displayed as plain text.
+
 ## AnkiAuto v0.2.2 — 2026-12-24
 
 ### Fixed

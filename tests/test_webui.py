@@ -4,6 +4,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 APP_JS = (ROOT / "src" / "ankiauto" / "webui" / "app.js").read_text(encoding="utf-8")
+INDEX_HTML = (ROOT / "src" / "ankiauto" / "webui" / "index.html").read_text(encoding="utf-8")
+APP_CSS = (ROOT / "src" / "ankiauto" / "webui" / "app.css").read_text(encoding="utf-8")
 
 
 def test_progress_poll_reuses_unchanged_chunk_rows_and_icon():
@@ -18,3 +20,15 @@ def test_progress_poll_reuses_unchanged_chunk_rows_and_icon():
     end = APP_JS.index("if (signature === state.chunkListSignature)", start)
     signature = APP_JS[start:end]
     assert "row.status" in signature and "row.kept" in signature and "elapsed" not in signature
+
+
+def test_web_results_have_visible_intermediate_file_tab_with_raw_content():
+    assert 'id="tabFiles"' in INDEX_HTML and ">中间文件 " in INDEX_HTML
+    assert 'id="filesView"' in INDEX_HTML and 'id="intermediateFiles"' in INDEX_HTML
+    assert "renderIntermediateFiles(result);" in APP_JS
+    assert "output.role === 'intermediate' && output.preview_url" in APP_JS
+    assert "await api(output.preview_url)" in APP_JS
+    assert "preview.textContent = data.content" in APP_JS
+    assert "$('tabFiles').addEventListener('click'" in APP_JS
+    assert "if (tab === 'files' && !hasFiles) tab = 'cards';" in APP_JS
+    assert ".intermediate-file-content" in APP_CSS and "white-space: pre-wrap" in APP_CSS

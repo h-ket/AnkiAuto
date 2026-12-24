@@ -843,6 +843,7 @@
     $('tabCardsCount').textContent = summary.accepted;
     $('tabDroppedCount').textContent = summary.dropped;
     renderStudyMap(result);
+    renderIntermediateFiles(result);
     if (summary.accepted === 0) state.resultTab = result.dropped && result.dropped.length ? 'dropped' : 'cards';
     renderCards(result);
     renderDropped(result);
@@ -1411,18 +1412,61 @@
   function applyResultTab() {
     const map = state.result && state.result.study_map;
     const hasMap = Boolean(map && Array.isArray(map.sections) && map.sections.length);
+    const hasFiles = Boolean(state.result && (state.result.outputs || []).some((output) => output.role === 'intermediate' && output.preview_url));
     let tab = state.resultTab;
     if (tab === 'map' && !hasMap) tab = 'cards';
-    if (tab !== 'dropped' && tab !== 'map') tab = 'cards';
+    if (tab === 'files' && !hasFiles) tab = 'cards';
+    if (tab !== 'dropped' && tab !== 'map' && tab !== 'files') tab = 'cards';
     $('tabCards').classList.toggle('active', tab === 'cards');
     $('tabDropped').classList.toggle('active', tab === 'dropped');
     $('tabMap').classList.toggle('active', tab === 'map');
+    $('tabFiles').classList.toggle('active', tab === 'files');
     $('cardsView').classList.toggle('hidden', tab !== 'cards');
     $('droppedView').classList.toggle('hidden', tab !== 'dropped');
     $('mapView').classList.toggle('hidden', tab !== 'map');
+    $('filesView').classList.toggle('hidden', tab !== 'files');
     $('tabCards').setAttribute('aria-selected', tab === 'cards' ? 'true' : 'false');
     $('tabDropped').setAttribute('aria-selected', tab === 'dropped' ? 'true' : 'false');
     $('tabMap').setAttribute('aria-selected', tab === 'map' ? 'true' : 'false');
+    $('tabFiles').setAttribute('aria-selected', tab === 'files' ? 'true' : 'false');
+  }
+
+  async function renderIntermediateFiles(result) {
+    const tab = $('tabFiles');
+    const wrap = $('intermediateFiles');
+    const outputs = ((result && result.outputs) || []).filter((output) => output.role === 'intermediate' && output.preview_url);
+    tab.classList.toggle('hidden', !outputs.length);
+    $('tabFilesCount').textContent = outputs.length;
+    wrap.replaceChildren();
+    if (!outputs.length) return;
+    for (const output of outputs) {
+      const file = el('article', 'intermediate-file');
+      const head = el('div', 'intermediate-file-head');
+      const info = el('div', 'intermediate-file-info');
+      info.appendChild(el('strong', 'intermediate-file-name', output.name));
+      const meta = el('span', 'intermediate-file-meta', `Markdown 中间文件 · ${formatBytes(output.size)} · 不导入 Anki`);
+      info.appendChild(meta);
+      head.appendChild(info);
+      const download = el('button', 'btn-soft btn-small intermediate-download');
+      download.type = 'button';
+      download.textContent = '下载文件';
+      download.dataset.url = output.url;
+      download.dataset.name = output.name;
+      head.appendChild(download);
+      file.appendChild(head);
+      const preview = el('pre', 'intermediate-file-content', '正在读取中间文件…');
+      preview.setAttribute('aria-label', `${output.name} 原文`);
+      file.appendChild(preview);
+      wrap.appendChild(file);
+      try {
+        const data = await api(output.preview_url);
+        if (state.result !== result) return;
+        preview.textContent = data.content || '（文件为空）';
+      } catch (err) {
+        if (state.result !== result) return;
+        preview.textContent = `无法预览该中间文件：${err.message}。请使用「下载文件」查看。`;
+      }
+    }
   }
 
   async function downloadOutput(button) {
@@ -2007,6 +2051,11 @@
     $('tabCards').addEventListener('click', () => { state.resultTab = 'cards'; applyResultTab(); });
     $('tabDropped').addEventListener('click', () => { state.resultTab = 'dropped'; applyResultTab(); });
     $('tabMap').addEventListener('click', () => { state.resultTab = 'map'; applyResultTab(); });
+    $('tabFiles').addEventListener('click', () => { state.resultTab = 'files'; applyResultTab(); });
+    $('intermediateFiles').addEventListener('click', (event) => {
+      const button = event.target.closest('.intermediate-download');
+      if (button && !button.disabled) downloadOutput(button);
+    });
     $('resultActions').addEventListener('click', (event) => {
       const button = event.target.closest('.download-btn');
       if (!button || button.disabled) return;

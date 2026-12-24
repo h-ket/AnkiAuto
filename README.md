@@ -14,16 +14,16 @@ AnkiAuto 是一个仓库、一个产品版本。CLI 与 Web 只是同一快照�
 
 | 标识 | 当前值 | 含义 |
 |---|---|---|
-| **AnkiAuto** | `v0.2.2` | 整个仓库/产品快照；CLI 与 Web 共用 |
+| **AnkiAuto** | `v0.2.3` | 整个仓库/产品快照；CLI 与 Web 共用 |
 | API | `v1` | 兼容标识：Web 页面与本地服务之间的接口协议，不是产品版本 |
 | Cache | `v6` | 中间产物缓存格式，与产品版本无关 |
 
 ```bat
-ankiauto.cmd --version       :: AnkiAuto v0.2.2 (CLI)
-ankiauto.cmd web --version   :: AnkiAuto v0.2.2 (Web · API v1)
+ankiauto.cmd --version       :: AnkiAuto v0.2.3 (CLI)
+ankiauto.cmd web --version   :: AnkiAuto v0.2.3 (Web · API v1)
 ```
 
-Web 启动时先打印 `AnkiAuto v0.2.2 · Local Web · API v1`；页面底部显示 `AnkiAuto v0.2.2 · Web · API v1`。`/api/health` 与 `/api/config` 都返回产品 `version` 和兼容标识 `api_version`。产品版本定义在 `src/ankiauto/version.py`；只有将来 CLI 与 Web 确实拆成独立仓库或独立安装包时，才需要重新考虑分开版本。
+Web 启动时先打印 `AnkiAuto v0.2.3 · Local Web · API v1`；页面底部显示 `AnkiAuto v0.2.3 · Web · API v1`。`/api/health` 与 `/api/config` 都返回产品 `version` 和兼容标识 `api_version`。产品版本定义在 `src/ankiauto/version.py`；只有将来 CLI 与 Web 确实拆成独立仓库或独立安装包时，才需要重新考虑分开版本。
 
 ## 公开版本与私有数据
 
@@ -130,7 +130,7 @@ ankiauto-gui.cmd
 
 ### 中间辅助文件在哪里
 
-- **学习地图**：思政任务结果区的「下载学习地图」会下载 `<牌组>.学习地图.md`。它只是规划/复习导航，不注入 `.apkg` / `.csv`。
+- **学习地图**：思政任务结果区新增 **「中间文件」** 标签页，直接在 Web 中显示 `<牌组>.学习地图.md` 的 Markdown 原文、文件名与大小，并可点「下载文件」保存。`/api/jobs/<任务 id>/files/<序号>/text` 提供经过会话鉴权的只读 JSON 预览，二进制文件与超过 512 KB 的文本不允许内嵌预览。同时保留「学习地图」结构化视图和顶部「下载学习地图」按钮。它只是规划/复习导航，不注入 `.apkg` / `.csv`。
 - **CLI**：学习地图和输出牌组写在同一输出目录。例如 `ankiauto.cmd build notes.md --profile politics -o notes.apkg` 会在 `notes.apkg` 旁生成 `notes.学习地图.md`。
 - **Web 运行期间**：任务输出在 `./.ankiauto/web/<本次服务 id>/jobs/<任务 id>/output/`；上传的原件副本在同一服务目录的 `uploads/`。停止本地服务时这些临时副本会被清理，因此需要的牌组、CSV 和学习地图要在页面点击下载保存。
 - **模型原始缓存**：`./.ankiauto/cache/` 会跨次启动保留以复用已付费结果，属于本地私有运行数据，不在公开仓库中，可安全清理（会失去缓存命中）。

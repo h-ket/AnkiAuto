@@ -254,6 +254,7 @@
         <button class="tab active" type="button" role="tab" data-tab="cards" id="tabCards">卡片 <span id="tabCardsCount" class="tab-count">0</span></button>
         <button class="tab" type="button" role="tab" data-tab="dropped" id="tabDropped">被丢弃 <span id="tabDroppedCount" class="tab-count">0</span></button>
         <button class="tab hidden" type="button" role="tab" data-tab="map" id="tabMap">学习地图 <span id="tabMapCount" class="tab-count">0</span></button>
+        <button class="tab hidden" type="button" role="tab" data-tab="files" id="tabFiles">中间文件 <span id="tabFilesCount" class="tab-count">0</span></button>
       </div>
 
       <div id="cardsView" class="tab-view">
@@ -274,6 +275,11 @@
       <div id="mapView" class="tab-view hidden">
         <div class="map-intro">中间学习地图：查看本节筛选出的知识点、价值判断、卡型理由和原文依据。它不是 Anki 卡片，不会导入牌组；卡片内容仍以下载的 <code>.apkg</code> / <code>.csv</code> 为准。</div>
         <div id="knowledgeMap" class="knowledge-map"></div>
+      </div>
+
+      <div id="filesView" class="tab-view hidden">
+        <div class="map-intro">这里直接展示本次任务生成的<strong>中间辅助文件原文</strong>（例如思政学习地图 <code>.md</code>）。它们只用于核对与复习导航，不进入 <code>.apkg</code> / <code>.csv</code>；需要留存请点「下载文件」，停止本地服务后临时目录会清理。</div>
+        <div id="intermediateFiles" class="intermediate-files" aria-live="polite"></div>
       </div>
 
       <p class="results-footnote">导入 Anki：下载 <code>.apkg</code> 后双击，或打开 Anki →「文件」→「导入」选择下载的文件。导入后建议快速过一遍卡片。</p>

@@ -13,6 +13,7 @@ from ankiauto.models import Card, Chunk, KnowledgePoint
 from ankiauto.politics_pipeline import generate_politics_chunk, interpret_plan
 from ankiauto.profiles import PROFILES
 from ankiauto.validate import validate_all
+from ankiauto.web import serialize_outcome
 
 POLITICS = PROFILES["politics"]
 TEXT = (
@@ -267,6 +268,11 @@ def test_build_writes_pure_anki_exports_plus_intermediate_guide_and_reuses_meta_
     assert "社会存在与社会意识的辩证关系" in guide_text
     assert "原文依据" in guide_text and "未进入计划的内容" in guide_text
     assert "_kp_id" not in guide_text and "计划元数据" not in guide_text
+    serialized = serialize_outcome("guide-job", first)
+    serialized_guide = next(item for item in serialized["outputs"] if item["kind"] == "md")
+    assert serialized_guide["role"] == "intermediate"
+    assert serialized_guide["preview_url"] == f"/api/jobs/guide-job/files/{serialized_guide['index']}/text"
+    assert all("preview_url" not in item for item in serialized["outputs"] if item["kind"] != "md")
 
     csv_text = next(path for path in first.outputs if path.suffix == ".csv").read_text(encoding="utf-8-sig")
     assert csv_text.splitlines()[0] == "front,back,tags,kind"

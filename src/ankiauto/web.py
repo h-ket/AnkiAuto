@@ -44,6 +44,7 @@ ALLOWED_SUFFIXES = TEXT_SUFFIXES | RICH_SUFFIXES
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 MAX_UPLOADS_PER_JOB = 12
 MAX_JSON_BYTES = 512 * 1024
+PREVIEW_SUFFIXES = {".md", ".txt", ".json"}
 PREVIEW_CHUNK_LIMIT = 50
 PREVIEW_HEAD_CHARS = 320
 CHUNK_SIZE_MIN, CHUNK_SIZE_MAX = 200, 20000
@@ -115,15 +116,17 @@ def serialize_outcome(job_id: str, outcome: BuildOutcome) -> dict[str, Any]:
     outputs: list[dict[str, Any]] = []
     for index, path in enumerate(outcome.outputs):
         kind = path.suffix.lower().lstrip(".")
-        outputs.append(
-            {
-                "index": index,
-                "name": path.name,
-                "kind": kind,
-                "size": path.stat().st_size,
-                "url": f"/api/jobs/{job_id}/files/{index}",
-            }
-        )
+        output = {
+            "index": index,
+            "name": path.name,
+            "kind": kind,
+            "size": path.stat().st_size,
+            "url": f"/api/jobs/{job_id}/files/{index}",
+        }
+        if path.suffix.lower() in PREVIEW_SUFFIXES:
+            output["role"] = "intermediate"
+            output["preview_url"] = f"/api/jobs/{job_id}/files/{index}/text"
+        outputs.append(output)
     summary = {
         "profile": outcome.profile.name,
         "deck": outcome.deck_name,
@@ -998,6 +1001,34 @@ class _Handler(BaseHTTPRequestHandler):
                 if file_path is None or not file_path.is_file():
                     raise ApiError(404, "文件不存在或尚未生成")
                 self._send_download(file_path)
+                return
+            if len(parts) == 6 and parts[3] == "files" and parts[5] == "text":
+                try:
+                    index = int(parts[4])
+                except ValueError as exc:
+                    raise ApiError(404, "文件不存在") from exc
+                file_path = job.get_file(index)
+                if file_path is None or not file_path.is_file():
+                    raise ApiError(404, "文件不存在或尚未生成")
+                if file_path.suffix.lower() not in PREVIEW_SUFFIXES:
+                    raise ApiError(415, "该文件不是可在页面预览的文本")
+                size = file_path.stat().st_size
+                if size > MAX_JSON_BYTES:
+                    raise ApiError(413, "中间文件过大，请直接下载查看")
+                try:
+                    content = file_path.read_text(encoding="utf-8-sig")
+                except (OSError, UnicodeDecodeError) as exc:
+                    raise ApiError(500, "无法读取中间文件") from exc
+                self._send_json(
+                    200,
+                    {
+                        "name": file_path.name,
+                        "kind": file_path.suffix.lower().lstrip("."),
+                        "size": size,
+                        "role": "intermediate",
+                        "content": content,
+                    },
+                )
                 return
         if len(parts) == 3 and parts[0] == "api" and parts[1] == "samples":
             name = parts[2]
