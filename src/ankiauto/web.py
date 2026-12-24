@@ -196,6 +196,7 @@ class Job:
         self.profile = profile
         self.format = fmt
         self.mock = mock
+        self.stage = "cards"
         self.provider = str(cfg.get("provider", ""))
         self.model = str(cfg.get("model", ""))
         self.concurrency = int(cfg.get("concurrency", 3))
@@ -410,6 +411,7 @@ class Job:
                 "profile": self.profile,
                 "format": self.format,
                 "mock": self.mock,
+                "stage": self.stage,
                 "provider": self.provider,
                 "model": self.model,
                 "concurrency": self.concurrency,
@@ -584,6 +586,7 @@ class AnkiAutoHTTPServer(ThreadingHTTPServer):
         output_dir = self.jobs_dir / job_id / "output"
         output_dir.mkdir(parents=True, exist_ok=True)
         job = Job(job_id, profile=profile, fmt=fmt, mock=False, cfg=cfg, deck=deck)
+        job.stage = "plan"
         job.output_dir = output_dir
         with self._state_lock:
             self.jobs[job_id] = job
@@ -621,6 +624,7 @@ class AnkiAutoHTTPServer(ThreadingHTTPServer):
                 return False
             job.status = "running"
             job.phase = "generating"
+            job.stage = "cards"
             job.error = None
             job.started_at = time.time()
             job.finished_at = None

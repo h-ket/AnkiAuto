@@ -23,7 +23,7 @@ def _get(url: str) -> bytes:
 
 
 def test_single_product_version_and_separate_compatibility_ids():
-    assert APP_VERSION == "0.3.1"
+    assert APP_VERSION == "0.3.2"
     assert __version__ == APP_VERSION
     assert API_VERSION == 1
     assert CACHE_VERSION == "6"
@@ -34,7 +34,7 @@ def test_cli_version_has_one_product_version_and_entrypoint_label(capsys):
         main(["--version"])
     assert exited.value.code == 0
     line = capsys.readouterr().out.strip()
-    assert line == "AnkiAuto v0.3.1 (CLI)"
+    assert line == "AnkiAuto v0.3.2 (CLI)"
 
 
 def test_web_subcommand_version_uses_same_product_version(capsys):
@@ -42,7 +42,7 @@ def test_web_subcommand_version_uses_same_product_version(capsys):
         main(["web", "--version"])
     assert exited.value.code == 0
     line = capsys.readouterr().out.strip()
-    assert line == "AnkiAuto v0.3.1 (Web · API v1)"
+    assert line == "AnkiAuto v0.3.2 (Web · API v1)"
 
 
 def test_web_exposes_same_product_version_in_health_config_and_page_metadata(tmp_path, monkeypatch):
@@ -56,18 +56,18 @@ def test_web_exposes_same_product_version_in_health_config_and_page_metadata(tmp
         health_req = urllib.request.Request(base + "/api/health", headers={"X-AnkiAuto-Token": TOKEN})
         with urllib.request.urlopen(health_req, timeout=10) as response:
             health = json.loads(response.read())
-        assert health == {"ok": True, "version": "0.3.1", "api_version": 1}
+        assert health == {"ok": True, "version": "0.3.2", "api_version": 1}
         assert "web_version" not in health and "core_version" not in health
 
         req = urllib.request.Request(base + "/api/config", headers={"X-AnkiAuto-Token": TOKEN})
         with urllib.request.urlopen(req, timeout=10) as response:
             config = json.loads(response.read())
-        assert config["version"] == APP_VERSION == "0.3.1"
+        assert config["version"] == APP_VERSION == "0.3.2"
         assert config["api_version"] == API_VERSION == 1
         assert "web_version" not in config and "core_version" not in config
 
         html = _get(f"{base}/?token={TOKEN}").decode("utf-8")
-        assert '<meta name="ankiauto-version" content="0.3.1">' in html
+        assert '<meta name="ankiauto-version" content="0.3.2">' in html
         assert '<meta name="ankiauto-api-version" content="1">' in html
         assert "__ANKIAUTO_" not in html
         assert 'name="ankiauto-web-version"' not in html

@@ -14,16 +14,16 @@ AnkiAuto 是一个仓库、一个产品版本。CLI 与 Web 只是同一快照�
 
 | 标识 | 当前值 | 含义 |
 |---|---|---|
-| **AnkiAuto** | `v0.3.1` | 整个仓库/产品快照；CLI 与 Web 共用 |
+| **AnkiAuto** | `v0.3.2` | 整个仓库/产品快照；CLI 与 Web 共用 |
 | API | `v1` | 兼容标识：Web 页面与本地服务之间的接口协议，不是产品版本 |
 | Cache | `v6` | 中间产物缓存格式，与产品版本无关 |
 
 ```bat
-ankiauto.cmd --version       :: AnkiAuto v0.3.1 (CLI)
-ankiauto.cmd web --version   :: AnkiAuto v0.3.1 (Web · API v1)
+ankiauto.cmd --version       :: AnkiAuto v0.3.2 (CLI)
+ankiauto.cmd web --version   :: AnkiAuto v0.3.2 (Web · API v1)
 ```
 
-Web 启动时先打印 `AnkiAuto v0.3.1 · Local Web · API v1`；页面底部显示 `AnkiAuto v0.3.1 · Web · API v1`。`/api/health` 与 `/api/config` 都返回产品 `version` 和兼容标识 `api_version`。产品版本定义在 `src/ankiauto/version.py`；只有将来 CLI 与 Web 确实拆成独立仓库或独立安装包时，才需要重新考虑分开版本。
+Web 启动时先打印 `AnkiAuto v0.3.2 · Local Web · API v1`；页面底部显示 `AnkiAuto v0.3.2 · Web · API v1`。`/api/health` 与 `/api/config` 都返回产品 `version` 和兼容标识 `api_version`。产品版本定义在 `src/ankiauto/version.py`；只有将来 CLI 与 Web 确实拆成独立仓库或独立安装包时，才需要重新考虑分开版本。
 
 ## 公开版本与私有数据
 

@@ -70,6 +70,7 @@ def test_staged_web_job_generates_plan_then_only_selected_points_become_cards(tm
             time.sleep(0.03)
         assert snap["status"] == "awaiting_review", snap
         assert snap["plan_ready"] is True and snap["result_ready"] is False
+        assert snap["stage"] == "plan"
         assert card_calls == []
 
         status, _, raw = _req(base, f"/api/jobs/{job_id}/plan")
@@ -96,6 +97,7 @@ def test_staged_web_job_generates_plan_then_only_selected_points_become_cards(tm
                 break
             time.sleep(0.03)
         assert snap["status"] == "succeeded", snap
+        assert snap["stage"] == "cards"
         assert card_calls == [["p1"]]
         status, _, raw = _req(base, f"/api/jobs/{job_id}/result")
         result = json.loads(raw)

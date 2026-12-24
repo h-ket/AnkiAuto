@@ -4,6 +4,15 @@ All notable changes to AnkiAuto are recorded here as a personal project history.
 The repository, CLI, and Web share one product version. Annotated version tags
 mark source snapshots; a tag does not imply a GitHub Release.
 
+## AnkiAuto v0.3.2 — 2026-12-24
+
+### Fixed
+
+- Progress UI now distinguishes the two politics stages using an explicit job
+  stage. While planning it shows “正在生成知识计划”, phase 1/2 copy, and
+  “提取 N 条候选知识点” instead of card-generation wording/counts; after human
+  approval it switches to phase 2/2 card progress.
+
 ## AnkiAuto v0.3.1 — 2026-12-24
 
 ### Fixed

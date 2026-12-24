@@ -663,6 +663,7 @@
     }
     panel.classList.remove('hidden');
     const status = job.status;
+    const planStage = job.stage === 'plan';
     const running = status === 'running' || status === 'queued';
     let iconKind = 'running';
     let title = '正在准备任务…';
@@ -670,18 +671,27 @@
     if (status === 'queued') {
       title = '任务已排队…';
     } else if (running) {
-      if (job.phase === 'preparing') title = '正在读取材料并切块…';
+      if (job.phase === 'preparing') title = planStage ? '正在读取材料、切块并准备知识计划…' : '正在读取材料并切块…';
       else if (job.phase === 'exporting') { title = '正在写出卡片文件…'; note = '正在写出 .apkg / .csv'; }
       else if (job.phase === 'finalizing') title = '正在整理结果…';
       else {
         const activeRows = (job.chunks || []).filter((row) => row.status === 'running');
         const active = activeRows[0];
-        title = activeRows.length > 1
-          ? `正在并行生成 · ${Number(job.completed) || 0} / ${job.total || 0} 块已完成`
-          : (active ? `正在生成卡片 · 第 ${active.index} / ${job.total} 块` : '正在生成卡片…');
-        note = activeRows.length > 1
-          ? `并发 ${job.concurrency || 3} · ${activeRows.length} 块正在请求模型`
-          : (active && active.cached ? '命中缓存，无需重新请求' : '等待模型返回…');
+        if (planStage) {
+          title = activeRows.length > 1
+            ? `正在并行生成知识计划 · ${Number(job.completed) || 0} / ${job.total || 0} 块已完成`
+            : (active ? `正在生成知识计划 · 第 ${active.index} / ${job.total} 块` : '正在生成知识计划…');
+          note = activeRows.length > 1
+            ? `阶段 1 / 2 · 并发 ${job.concurrency || 3}，暂不生成卡片`
+            : (active && active.cached ? '阶段 1 / 2 · 命中计划缓存，不重新请求' : '阶段 1 / 2 · 只提取候选知识点，暂不制卡');
+        } else {
+          title = activeRows.length > 1
+            ? `正在并行生成卡片 · ${Number(job.completed) || 0} / ${job.total || 0} 块已完成`
+            : (active ? `正在生成卡片 · 第 ${active.index} / ${job.total} 块` : '正在生成卡片…');
+          note = activeRows.length > 1
+            ? `阶段 2 / 2 · 并发 ${job.concurrency || 3} · 只处理你已确认的知识点`
+            : (active && active.cached ? '命中缓存，无需重新请求' : '阶段 2 / 2 · 正在按已确认的计划制卡');
+        }
       }
     } else if (status === 'awaiting_review') {
       iconKind = 'paused';
@@ -689,7 +699,7 @@
       note = '请在下方勾选要保留的知识点，再点击「确认并生成卡片」';
     } else if (status === 'paused') {
       iconKind = 'paused';
-      title = '已暂停生成';
+      title = planStage ? '知识计划生成已暂停' : '已暂停生成';
       note = '等待进行中的请求收尾；暂停期间不会发起新请求，点「继续生成」接着跑';
     } else if (status === 'succeeded') {
       iconKind = 'success';
@@ -707,7 +717,8 @@
     setProgressIcon(iconKind);
     $('progressTitle').textContent = title;
     const modelLabel = job.mock ? '离线演示 · 不调用模型' : `${job.provider || '模型服务'} / ${job.model || '未设置模型'}`;
-    $('progressSubtitle').textContent = `${modelLabel} · 科目 ${(PROFILE_META[job.profile] || {}).short || job.profile || ''}`;
+    const stageLabel = planStage ? '阶段 1 / 2 · 知识计划' : (job.profile === 'politics' ? '阶段 2 / 2 · 按确认计划制卡' : '');
+    $('progressSubtitle').textContent = `${modelLabel} · 科目 ${(PROFILE_META[job.profile] || {}).short || job.profile || ''}${stageLabel ? ` · ${stageLabel}` : ''}`;
     $('progressElapsed').textContent = `耗时 ${formatDuration(job.elapsed)}`;
 
     const total = Number(job.total) || 0;
@@ -750,7 +761,7 @@
     const chunkRows = job.chunks || [];
     // Polls refresh elapsed time every few hundred ms. Rebuild rows only when a
     // visible field changes so spinners/CSS animations and focus are not reset.
-    const signature = `${job.id}|${chunkRows.map((row) => [
+    const signature = `${job.id}|${job.stage || 'cards'}|${chunkRows.map((row) => [
       row.index, row.label, row.chars, row.status, row.kept || 0, row.dropped || 0,
       row.points || 0, row.cached ? 1 : 0, row.recovered ? 1 : 0, row.error || '',
     ].join('\x1f')).join('\x1e')}`;
@@ -772,11 +783,11 @@
       } else if (row.status === 'running') {
         const statusEl = el('span', 'chunk-status running');
         statusEl.appendChild(el('span', 'spinner'));
-        statusEl.appendChild(document.createTextNode('生成中…'));
+        statusEl.appendChild(document.createTextNode(planStage ? '提取知识点中…' : '生成卡片中…'));
         resultWrap.appendChild(statusEl);
       } else if (row.status === 'ok') {
-        resultWrap.appendChild(el('span', 'chunk-status ok', `✓ 通过 ${row.kept} 张`));
-        if (row.points) resultWrap.appendChild(el('span', 'mini-badge plan', `计划 ${row.points} 点`));
+        resultWrap.appendChild(el('span', 'chunk-status ok', planStage ? `✓ 提取 ${row.points} 条候选知识点` : `✓ 通过 ${row.kept} 张`));
+        if (!planStage && row.points) resultWrap.appendChild(el('span', 'mini-badge plan', `计划 ${row.points} 点`));
         if (row.dropped) resultWrap.appendChild(el('span', 'mini-badge drop', `丢弃 ${row.dropped}`));
         if (row.cached) resultWrap.appendChild(el('span', 'mini-badge cached', '缓存'));
         if (row.recovered) resultWrap.appendChild(el('span', 'mini-badge recovered', '自动重试/拆分成功'));

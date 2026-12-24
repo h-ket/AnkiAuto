@@ -42,3 +42,8 @@ def test_web_has_manual_plan_review_before_generating_politics_cards():
     assert "/plan/approve" in APP_JS and "state.planSelected" in APP_JS
     assert "人工审核未选入本次制卡" in (ROOT / "src" / "ankiauto" / "service.py").read_text(encoding="utf-8")
     assert ".plan-point input" in APP_CSS
+    assert "if (planStage) {" in APP_JS
+    assert "正在生成知识计划" in APP_JS and "只提取候选知识点，暂不制卡" in APP_JS
+    assert "正在生成卡片 · 第" in APP_JS
+    assert "提取 ${row.points} 条候选知识点" in APP_JS
+    assert "job.stage || 'cards'" in APP_JS
