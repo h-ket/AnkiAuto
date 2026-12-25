@@ -4,6 +4,23 @@ All notable changes to AnkiAuto are recorded here as a personal project history.
 The repository, CLI, and Web share one product version. Annotated version tags
 mark source snapshots; a tag does not imply a GitHub Release.
 
+## AnkiAuto v0.5.0 — 2026-12-25
+
+### Added
+
+- Manual retry channel for exhausted model requests. Partial knowledge plans
+  remain visible with failed chunk errors; `POST /api/jobs/<id>/retry`
+  re-requests only failed chunks while successful plans/cards hit cache.
+  Approval stays blocked while any plan chunk is still failed. Card-phase
+  retries retain the human selection and reuse successful card chunks.
+- Optional strictly grounded `apply` cards for STEM and politics:
+  rephrase / application / counterexample / calculation / comparison only.
+  Each variant must cite verbatim source evidence, list source premises and
+  answer anchors, use a supported operation, and include an exact grounded
+  answer anchor in its back. In politics, `apply` is an additional card with
+  id `<knowledge-point>::apply`; it never replaces the planned primary card.
+  Prompts explicitly forbid outside facts, numbers, policies and conclusions.
+
 ## AnkiAuto v0.4.0 — 2026-12-24
 
 ### Changed

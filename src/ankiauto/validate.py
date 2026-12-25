@@ -208,6 +208,41 @@ def check_politics_quality(card: Card, chunk: Chunk) -> str | None:
     return None
 
 
+_VARIANT_OPERATIONS = {"rephrase", "application", "counterexample", "calculation", "comparison"}
+
+
+def check_variant_grounding(card: Card, chunk: Chunk) -> str | None:
+    """Strict gate for derived ``apply`` cards.
+
+    The wording may change, but every premise and at least one answer anchor
+    must be copied from the cited source evidence. No outside fact is allowed.
+    """
+    if card.kind != "apply":
+        return None
+    operation = card.fields.get("_variant_operation", "").strip().lower()
+    if operation not in _VARIANT_OPERATIONS:
+        return "apply card needs a supported variant operation"
+    basis = [line.strip() for line in card.fields.get("_variant_basis", "").splitlines() if line.strip()]
+    answer_basis = [line.strip() for line in card.fields.get("_variant_answer_basis", "").splitlines() if line.strip()]
+    if not basis:
+        return "apply card has no source premises"
+    if not answer_basis:
+        return "apply card has no grounded answer anchor"
+    evidence = card.evidence.strip()
+    if not evidence or evidence not in chunk.text:
+        return "apply evidence not found verbatim in source"
+    evidence_loose = _norm_loose(evidence)
+    for phrase in [*basis, *answer_basis]:
+        if len(_norm_loose(phrase)) < 2 or phrase not in evidence:
+            return "apply premise or answer anchor not found verbatim in evidence"
+        if _norm_loose(phrase) not in evidence_loose:
+            return "apply premise or answer anchor not found verbatim in evidence"
+    back_loose = _norm_loose(card.back)
+    if not any(_norm_loose(phrase) in back_loose for phrase in answer_basis):
+        return "apply answer does not contain a grounded answer anchor"
+    return None
+
+
 def check_planned_type(card: Card, chunk: Chunk) -> str | None:
     """Politics cards from the planned pipeline must obey their approved route."""
     rejection = card.fields.get("_plan_rejection", "")
@@ -249,9 +284,12 @@ VALIDATORS = {
     "politics_quality": check_politics_quality,
     "planned_type": check_planned_type,
     "vocab": check_vocab,
+    "variant_grounding": check_variant_grounding,
 }
 
-_CONTEXT_VALIDATORS = {"evidence_substring", "original_verbatim", "politics_quality", "planned_type"}
+_CONTEXT_VALIDATORS = {
+    "evidence_substring", "original_verbatim", "politics_quality", "planned_type", "variant_grounding",
+}
 
 
 def validate(card: Card, chunk: Chunk, profile: Profile) -> str | None:
@@ -323,6 +361,12 @@ _REASON_LABELS = {
     "example_cloze has no": "语境填空没有挖空目标词",
     "duplicate card for planned knowledge point": "同一计划知识点重复出卡",
     "duplicate card": "重复卡片",
+    "apply card needs a supported variant operation": "变式卡缺少受支持的操作类型",
+    "apply card has no source premises": "变式卡缺少原文前提",
+    "apply card has no grounded answer anchor": "变式卡缺少原文答案锚点",
+    "apply evidence not found verbatim in source": "变式卡的原文依据没有逐字出现在当前分块",
+    "apply premise or answer anchor not found verbatim in evidence": "变式卡的前提或答案锚点不是依据句中的原文连续文字",
+    "apply answer does not contain a grounded answer anchor": "变式卡答案没有包含原文答案锚点",
 }
 
 

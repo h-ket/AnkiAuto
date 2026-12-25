@@ -8,6 +8,7 @@ import urllib.request
 from pathlib import Path
 
 from ankiauto import service
+from ankiauto.llm import LLMError
 from ankiauto.models import Card, Chunk, KnowledgePoint, ChunkResult
 from ankiauto.web import AnkiAutoHTTPServer, serialize_plan
 
@@ -113,3 +114,103 @@ def test_staged_web_job_generates_plan_then_only_selected_points_become_cards(tm
         server.server_close()
         thread.join(timeout=5)
         server.cleanup()
+
+
+def test_failed_plan_chunk_can_be_retried_without_repeating_successful_requests(tmp_path, monkeypatch):
+    monkeypatch.setenv("ANKIAUTO_API_KEY", "dummy-staged-test-key")
+    monkeypatch.setattr("ankiauto.config.config_path", lambda: tmp_path / "absent-user.toml")
+    attempts: list[str] = []
+    card_attempts: list[str] = []
+
+    def fake_plan(cfg, chunk):
+        marker = "second" if "SECOND_MARKER" in chunk.text else "first"
+        attempts.append(marker)
+        if marker == "second" and attempts.count(marker) == 1:
+            raise LLMError("HTTP 503 from model after retries", code="http_503")
+        return [KnowledgePoint(
+            id=f"p-{marker}", topic=f"{marker} topic", statement=f"{marker} statement",
+            kind="point", importance="core", why="why", route_reason="route",
+            evidence=f"{marker} statement", source=chunk.source, chunk=chunk.index,
+        )], [], f"{marker} chunk", ""
+
+    def fake_cards(cfg, chunk, points):
+        marker = points[0].id.removeprefix("p-")
+        card_attempts.append(marker)
+        if marker == "second" and card_attempts.count(marker) == 1:
+            raise LLMError("HTTP 503 while writing cards", code="http_503")
+        return [Card(kind="point", front=f"{point.topic}是什么？", back=point.statement, fields={
+            "_kp_id": point.id, "_expected_kind": "point", "_kp_topic": point.topic, "_kp_importance": point.importance,
+        }) for point in points]
+
+    monkeypatch.setattr(service, "plan_politics_chunk", fake_plan)
+    monkeypatch.setattr(service, "write_planned_cards", fake_cards)
+    monkeypatch.setattr(service, "validate_all", lambda cards, chunk, profile: (cards, []))
+    root = tmp_path / "app"; root.mkdir()
+    server = AnkiAutoHTTPServer(("127.0.0.1", 0), root=root, token=TOKEN, quiet=True)
+    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.03}, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{server.server_port}"
+    try:
+        text = "# first\n\nFIRST_MARKER " + "甲乙丙丁。" * 25 + "\n\n# second\n\nSECOND_MARKER " + "戊己庚辛。" * 25
+        status, _, raw = _req(base, "/api/uploads?filename=retry.md", method="POST", data=text.encode("utf-8"), headers={"Content-Type": "application/octet-stream"})
+        upload_id = json.loads(raw)["id"]
+        status, _, raw = _req(base, "/api/jobs", method="POST", data=json.dumps({
+            "upload_ids": [upload_id], "profile": "politics", "format": "apkg", "mock": False,
+            "chunk_size": 200, "concurrency": 1, "staged_plan": True,
+        }).encode(), headers={"Content-Type": "application/json"})
+        assert status == 202
+        job_id = json.loads(raw)["job_id"]
+        deadline = time.time() + 8
+        while time.time() < deadline:
+            _, _, raw = _req(base, f"/api/jobs/{job_id}")
+            snap = json.loads(raw)
+            if snap["status"] == "awaiting_review" or snap["status"] == "failed":
+                break
+            time.sleep(0.03)
+        assert snap["status"] == "awaiting_review" and snap["failed_chunks"] == 1, snap
+        assert attempts == ["first", "second"]
+        _, _, raw = _req(base, f"/api/jobs/{job_id}/plan")
+        plan_data = json.loads(raw)
+        assert plan_data["plan"]["failures"] == 1 and len(plan_data["plan"]["sections"]) == 1
+        assert "503" in plan_data["plan"]["failure_details"][0]["error"]
+        before = _req(base, f"/api/jobs/{job_id}/plan/approve", method="POST", data=json.dumps({"selections": [["p-first"], ["p-second"]]}).encode(), headers={"Content-Type": "application/json"})
+        assert before[0] == 409
+        status, _, raw = _req(base, f"/api/jobs/{job_id}/retry", method="POST", data=b"{}", headers={"Content-Type": "application/json"})
+        assert status == 202, raw
+        deadline = time.time() + 8
+        while time.time() < deadline:
+            _, _, raw = _req(base, f"/api/jobs/{job_id}")
+            snap = json.loads(raw)
+            if snap["status"] == "awaiting_review" and snap["failed_chunks"] == 0:
+                break
+            time.sleep(0.03)
+        assert snap["status"] == "awaiting_review" and snap["failed_chunks"] == 0, snap
+        assert attempts == ["first", "second", "second"]  # first successful chunk never requested again
+        status, _, raw = _req(base, f"/api/jobs/{job_id}/plan")
+        assert status == 200 and json.loads(raw)["plan"]["failures"] == 0
+        status, _, raw = _req(base, f"/api/jobs/{job_id}/plan/approve", method="POST", data=json.dumps({"selections": [["p-first"], ["p-second"]]}).encode(), headers={"Content-Type": "application/json"})
+        assert status == 202, raw
+        deadline = time.time() + 8
+        while time.time() < deadline:
+            _, _, raw = _req(base, f"/api/jobs/{job_id}")
+            snap = json.loads(raw)
+            if snap["status"] in ("partial", "succeeded", "failed"):
+                break
+            time.sleep(0.03)
+        assert snap["status"] == "partial" and snap["failed_chunks"] == 1, snap
+        assert card_attempts == ["first", "second"]
+        status, _, raw = _req(base, f"/api/jobs/{job_id}/retry", method="POST", data=b"{}", headers={"Content-Type": "application/json"})
+        assert status == 202, raw
+        deadline = time.time() + 8
+        while time.time() < deadline:
+            _, _, raw = _req(base, f"/api/jobs/{job_id}")
+            snap = json.loads(raw)
+            if snap["status"] in ("succeeded", "failed"):
+                break
+            time.sleep(0.03)
+        assert snap["status"] == "succeeded", snap
+        assert card_attempts == ["first", "second", "second"]
+        _, _, raw = _req(base, f"/api/jobs/{job_id}/result")
+        assert len(json.loads(raw)["cards"]) == 2
+    finally:
+        server.shutdown(); server.server_close(); thread.join(timeout=5); server.cleanup()

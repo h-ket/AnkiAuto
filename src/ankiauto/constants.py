@@ -13,6 +13,7 @@ KIND_LABELS = {
     "distinguish": "易混辨析",
     "time": "时间线",
     "vocab": "词汇",
+    "apply": "变式出题",
 }
 
 IMPORTANCE_LABELS = {"core": "核心必背", "important": "重要理解"}

@@ -14,7 +14,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
-from .llm import LLMError, _as_str, _as_tags, _extract_json, chat
+from .llm import LLMError, _as_str, _as_tags, _extract_json, chat, variant_fields
 from .constants import (
     IMPORTANCE_LABELS,
     KIND_LABELS,
@@ -92,6 +92,9 @@ def interpret_plan(payload: dict[str, Any], chunk: Chunk) -> tuple[list[Knowledg
             reject(topic, f"知识点 id 重复：{raw_id}")
             continue
         kind = _as_str(raw.get("kind")).lower()
+        if kind == "apply":
+            reject(topic, "apply 变式只能作为已批准知识点的附加卡，不能作为主路线")
+            continue
         if kind not in profile.kinds:
             reject(topic, f"未知卡型 {kind or '(空)'}")
             continue
@@ -192,7 +195,9 @@ def cards_from_plan_payload(
     for raw in raw_cards:
         if not isinstance(raw, dict):
             continue
-        kp_id = _as_str(raw.get("id"))
+        raw_id = _as_str(raw.get("id"))
+        is_variant = raw_id.endswith("::apply")
+        kp_id = raw_id[: -len("::apply")] if is_variant else raw_id
         kind = _as_str(raw.get("kind")).lower()
         front = _as_str(raw.get("front"))
         back = _as_str(raw.get("back"))
@@ -200,9 +205,10 @@ def cards_from_plan_payload(
         tags = _as_tags(raw.get("tags"))
         point = plan.get(kp_id)
         fields: dict[str, str] = {"_kp_id": kp_id}
+        fields.update(variant_fields(raw))
         rejection = ""
         if point is None:
-            rejection = f"card id {kp_id or '(empty)'} is not in the approved knowledge plan"
+            rejection = f"card id {raw_id or '(empty)'} is not in the approved knowledge plan"
         else:
             fields.update(
                 {
@@ -211,12 +217,21 @@ def cards_from_plan_payload(
                     "_kp_importance": point.importance,
                 }
             )
-            if kind != point.kind:
+            if is_variant:
+                fields["_expected_kind"] = "apply"
+                fields["_variant_of"] = kp_id
+                if kind != "apply":
+                    rejection = f"variant card kind {kind} must be apply"
+                elif raw_id in seen:
+                    rejection = f"duplicate card for planned knowledge point {raw_id}"
+                else:
+                    seen.add(raw_id)
+            elif kind != point.kind:
                 rejection = f"card kind {kind} does not match planned kind {point.kind}"
-            elif kp_id in seen:
-                rejection = f"duplicate card for planned knowledge point {kp_id}"
+            elif raw_id in seen:
+                rejection = f"duplicate card for planned knowledge point {raw_id}"
             else:
-                seen.add(kp_id)
+                seen.add(raw_id)
         if rejection:
             fields["_plan_rejection"] = rejection
         if not kind:

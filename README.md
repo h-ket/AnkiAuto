@@ -14,16 +14,16 @@ AnkiAuto 是一个仓库、一个产品版本。CLI 与 Web 只是同一快照�
 
 | 标识 | 当前值 | 含义 |
 |---|---|---|
-| **AnkiAuto** | `v0.4.0` | 整个仓库/产品快照；CLI 与 Web 共用 |
+| **AnkiAuto** | `v0.5.0` | 整个仓库/产品快照；CLI 与 Web 共用 |
 | API | `v1` | 兼容标识：Web 页面与本地服务之间的接口协议，不是产品版本 |
 | Cache | `v6` | 中间产物缓存格式，与产品版本无关 |
 
 ```bat
-ankiauto.cmd --version       :: AnkiAuto v0.4.0 (CLI)
-ankiauto.cmd web --version   :: AnkiAuto v0.4.0 (Web · API v1)
+ankiauto.cmd --version       :: AnkiAuto v0.5.0 (CLI)
+ankiauto.cmd web --version   :: AnkiAuto v0.5.0 (Web · API v1)
 ```
 
-Web 启动时先打印 `AnkiAuto v0.4.0 · Local Web · API v1`；页面底部显示 `AnkiAuto v0.4.0 · Web · API v1`。`/api/health` 与 `/api/config` 都返回产品 `version` 和兼容标识 `api_version`。产品版本定义在 `src/ankiauto/version.py`；只有将来 CLI 与 Web 确实拆成独立仓库或独立安装包时，才需要重新考虑分开版本。
+Web 启动时先打印 `AnkiAuto v0.5.0 · Local Web · API v1`；页面底部显示 `AnkiAuto v0.5.0 · Web · API v1`。`/api/health` 与 `/api/config` 都返回产品 `version` 和兼容标识 `api_version`。产品版本定义在 `src/ankiauto/version.py`；只有将来 CLI 与 Web 确实拆成独立仓库或独立安装包时，才需要重新考虑分开版本。
 
 ## 公开版本与私有数据
 
@@ -119,7 +119,7 @@ ankiauto-gui.cmd
 ### 失败恢复
 
 - **自动失败恢复**：模型返回截断、空内容、非法 JSON 或缺字段时，自动重试一次（降低随机性）；仍失败且原块较长时，自动拆成更小的片再生成并合并结果，进度行会显示「自动重试/拆分成功」。鉴权、欠费等 HTTP 错误不会做无意义重试。
-- **手动重试失败分块**：有分块失败时，结果区出现「重试失败分块」按钮；按原设置重跑，已成功分块直接走缓存，只真正请求失败的分块。单块最终失败只影响该块，其余结果照常输出下载。
+- **手动重新请求渠道**：真实思政的计划阶段有分块失败时，页面保留已成功的计划并标出失败分块；点击「重试失败分块」，服务端 `POST /api/jobs/<id>/retry` 只重新请求失败分块，已成功的计划直接命中缓存。仍有失败时禁止确认制卡。制卡阶段失败同样保留已确认的选择和已成功分块，重新请求只补失败分块。直接一键生成任务在结果区保留「重试失败分块」按钮。
 
 安全与临时文件：
 
@@ -254,6 +254,13 @@ Go 要求客户端自带 `User-Agent`，聊天请求还要有每次运行稳定�
 - 思政：依据句必须逐字出现在原文；quote 必须挖了 `{{c1::}}` 且背面为空，还原挖空后的完整句子必须逐字出现在依据句中；point 的每一点文字、distinguish 冒号后的解释、time 的答案都必须逐字出现在依据句中；point 正面写"（N 点）"时，背面编号数量必须等于 N；`planned_type` 要求卡片类型符合计划中的路由，拒绝计划外卡片；`politics_quality` 限制 quote 单空、8–120 字、精确短关键词，point 最多 5 点、单点/单项结论简洁，distinguish/time 保持自洽。
 - 理工：背面不超过 40 字，且不能把多个判断塞进同一张卡。
 - 语言：例句必须包含lemma，填空句必须有 `{{c1::}}`，释义不超过 15 字。
+
+### 严格变式出题（apply）
+
+- 基础卡仍以原文摘取、原文依据和确定性校验为主；理工与思政可额外生成 `apply` 变式卡，用于换问法、情境应用、反例边界、一步计算或对比，**不替代基础卡**。
+- `apply` 允许改写题干与组织答案，但必须给 `operation`（`rephrase / application / counterexample / calculation / comparison`）、逐字复制到原分块的 `evidence`、原文前提 `basis`、原文答案锚点 `answer_basis`；程序要求每个前提和锚点都是 evidence 的连续原文，并且背面至少包含一个答案锚点。缺字段、编造前提、外部数字/结论或锚点未落入原文都会整卡丢弃。
+- 思政 `apply` 是计划知识点的附加卡，id 必须为 `<原知识点 id>::apply`；主卡卡型、原文逐字校验不变，计划本身不能用 `apply` 取代主路线。语言词汇卡本来就不要求逐字原句，现可基于原文生成自然例句与挖空，但词汇释义、lemma、例句与填空仍有独立校验。
+- 提示词与程序校验只能约束“文本可追溯、格式合规”，不能形式化证明任意推理都正确；真实内容仍可结合思政二次校验或人工抽查。原文没有把握时宁可不输出变式。
 
 ## 缓存
 

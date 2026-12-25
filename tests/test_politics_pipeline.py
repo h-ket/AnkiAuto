@@ -337,3 +337,27 @@ def test_politics_quality_allows_single_core_point_statement_but_keeps_type_rout
     kept, dropped = validate_all([single, wrong], chunk, POLITICS)
     assert kept == [single]
     assert dropped[0].reason == "card kind quote does not match planned kind point"
+
+
+def test_apply_is_an_optional_grounded_extra_card_for_an_approved_point():
+    point = KnowledgePoint(
+        id="p1", topic="社会存在与社会意识的关系", statement="社会存在决定社会意识",
+        kind="point", importance="core", why="核心原理", route_reason="适合简答",
+        evidence="社会存在决定社会意识", source="politics.md", chunk=0,
+    )
+    payload = {"cards": [
+        {"id": "p1", "kind": "point", "front": "社会存在和社会意识的关系是什么？", "back": "社会存在决定社会意识", "evidence": "社会存在决定社会意识", "tags": ["唯物史观"]},
+        {"id": "p1::apply", "kind": "apply", "front": "根据社会存在与社会意识的关系，社会存在发生变化时，社会意识最终会怎样？", "back": "社会存在决定社会意识", "evidence": "社会存在决定社会意识", "tags": ["唯物史观"], "operation": "application", "basis": ["社会存在决定社会意识"], "answer_basis": ["社会存在决定社会意识"]},
+    ]}
+    cards, _issues = politics_pipeline.cards_from_plan_payload(payload, [point])
+    assert [card.kind for card in cards] == ["point", "apply"]
+    variant = cards[1]
+    assert variant.fields["_kp_id"] == "p1" and variant.fields["_variant_of"] == "p1"
+    assert variant.fields["_expected_kind"] == "apply" and variant.fields["_variant_operation"] == "application"
+    kept, dropped = validate_all(cards, _chunk("社会存在决定社会意识"), POLITICS)
+    assert len(kept) == 2 and dropped == []
+    rejected = politics_pipeline.interpret_plan({"knowledge_points": [{
+        "id": "p1", "topic": "x", "statement": "社会存在决定社会意识", "kind": "apply",
+        "importance": "core", "why": "x", "route_reason": "x", "evidence": "社会存在决定社会意识",
+    }]}, _chunk("社会存在决定社会意识"))
+    assert rejected[0] == [] and "附加卡" in rejected[1][0]["reason"]

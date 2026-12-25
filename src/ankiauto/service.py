@@ -575,8 +575,6 @@ def build_plan(
         deck_name=deck or f"{inputs[0].stem}·{profile.deck_suffix or profile.name}",
         sections=sections, failures=failures, failure_details=details, elapsed=time.time() - started,
     )
-    if failures:
-        raise BuildError("部分分块的中间计划生成失败：" + "；".join(f"{d['label']}：{d['error']}" for d in details))
     return outcome
 
 

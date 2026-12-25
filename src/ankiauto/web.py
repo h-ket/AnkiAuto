@@ -164,6 +164,8 @@ def serialize_plan(job_id: str, plan: PlanOutcome) -> dict[str, Any]:
         "model": str(plan.cfg.get("model", "")),
         "elapsed": round(plan.elapsed, 2),
         "total": plan.total,
+        "failures": plan.failures,
+        "failure_details": list(plan.failure_details),
         "point_count": sum(len(section["points"]) for section in plan.sections),
         "sections": plan.sections,
     }
@@ -226,6 +228,10 @@ class Job:
         self.plan: dict[str, Any] | None = None
         self.plan_outcome: PlanOutcome | None = None
         self.plan_cfg: dict[str, Any] | None = None
+        self.plan_inputs: list[Path] | None = None
+        self.plan_limit: int | None = None
+        self.plan_no_cache = False
+        self.plan_selections: list[list[str]] | None = None
         self.intermediate_files: list[Path] = []
 
     @staticmethod
@@ -386,12 +392,12 @@ class Job:
             self.finished_at = time.time()
             self.elapsed = plan.elapsed
             self.total = plan.total
-            self.completed = plan.total
-            self.failed_chunks = 0
+            self.completed = sum(1 for row in self.chunks if row.get("status") in ("ok", "failed"))
+            self.failed_chunks = plan.failures
             self.cached_chunks = sum(1 for row in self.chunks if row.get("cached"))
             self.status = "awaiting_review"
             self.phase = "plan_review"
-            self.error = None
+            self.error = f"{plan.failures} 个分块的计划请求失败，请重试失败分块" if plan.failures else None
 
     # -- read-only snapshots ------------------------------------------------ #
     def current_elapsed(self) -> float:
@@ -588,6 +594,9 @@ class AnkiAutoHTTPServer(ThreadingHTTPServer):
         job = Job(job_id, profile=profile, fmt=fmt, mock=False, cfg=cfg, deck=deck)
         job.stage = "plan"
         job.output_dir = output_dir
+        job.plan_inputs = list(inputs)
+        job.plan_limit = limit
+        job.plan_no_cache = no_cache
         with self._state_lock:
             self.jobs[job_id] = job
         thread = threading.Thread(
@@ -620,12 +629,21 @@ class AnkiAutoHTTPServer(ThreadingHTTPServer):
 
     def start_cards_from_plan(self, job: Job, selections: list[list[str]]) -> bool:
         with job._lock:
-            if job.status != "awaiting_review" or job.plan_outcome is None:
+            if job.plan_outcome is None:
+                return False
+            if job.status == "awaiting_review" and job.plan is not None:
+                if job.plan.get("failures"):
+                    return False
+                job.plan_selections = [list(group) for group in selections]
+            elif job.status in ("partial", "failed") and job.plan_selections is not None:
+                selections = [list(group) for group in job.plan_selections]
+            else:
                 return False
             job.status = "running"
             job.phase = "generating"
             job.stage = "cards"
             job.error = None
+            job.result = None
             job.started_at = time.time()
             job.finished_at = None
             job.elapsed = 0.0
@@ -635,6 +653,34 @@ class AnkiAutoHTTPServer(ThreadingHTTPServer):
         thread = threading.Thread(
             target=self._run_cards_from_plan, args=(job, selections),
             name=f"ankiauto-plan-cards-{job.id}", daemon=True,
+        )
+        thread.start()
+        return True
+
+    def retry_plan_job(self, job: Job) -> bool:
+        with job._lock:
+            if job.stage != "plan":
+                return False
+            if job.plan_inputs is None:
+                return False
+            if job.status == "awaiting_review":
+                if job.plan_outcome is None or job.plan_outcome.failures == 0:
+                    return False
+            elif job.status != "failed":
+                return False
+            job.status = "running"
+            job.phase = "preparing"
+            job.result = None
+            job.error = None
+            job.finished_at = None
+            job.elapsed = 0.0
+            job.failed_chunks = 0
+            job.cached_chunks = 0
+            job.failure_details = []
+            args = (list(job.plan_inputs), dict(job.plan_cfg or {}), job.plan_limit, job.plan_no_cache)
+        thread = threading.Thread(
+            target=self._run_plan_job, args=(job, *args),
+            name=f"ankiauto-plan-retry-{job.id}", daemon=True,
         )
         thread.start()
         return True
@@ -1056,6 +1102,8 @@ class _Handler(BaseHTTPRequestHandler):
                         raise ApiError(404, "任务不存在（服务重启后旧任务会失效）")
                     if len(parts) == 4 and parts[3] == "audit":
                         self._handle_audit_start(job)
+                    elif len(parts) == 4 and parts[3] == "retry":
+                        self._handle_retry_job(job)
                     elif len(parts) == 5 and parts[3] == "plan" and parts[4] == "approve":
                         self._handle_plan_approve(job)
                     elif len(parts) == 4 and parts[3] == "pause":
@@ -1616,6 +1664,8 @@ class _Handler(BaseHTTPRequestHandler):
         with job._lock:
             if job.status != "awaiting_review" or job.plan is None:
                 raise ApiError(409, "该任务当前不在等待人工确认计划的状态")
+            if job.plan.get("failures"):
+                raise ApiError(409, "计划仍有失败分块，请先重试失败分块，再确认并生成卡片")
             if len(selections) != len(job.plan["sections"]):
                 raise ApiError(400, "selections 与当前计划的分块数量不一致")
             for section, chosen in zip(job.plan["sections"], selections):
@@ -1627,6 +1677,18 @@ class _Handler(BaseHTTPRequestHandler):
         self._safe_json(202, {"job_id": job.id, "accepted_for_cards": True})
 
     # -- optional second-pass review --------------------------------------- #
+    def _handle_retry_job(self, job: Job) -> None:
+        self._read_json()
+        if job.stage == "plan":
+            started = self.server.retry_plan_job(job)
+        else:
+            with job._lock:
+                selections = [list(group) for group in (job.plan_selections or [])]
+            started = bool(selections) and self.server.start_cards_from_plan(job, selections)
+        if not started:
+            raise ApiError(409, "当前任务没有可重试的失败分块")
+        self._safe_json(202, {"job_id": job.id, "stage": job.stage})
+
     def _handle_audit_start(self, job: Job) -> None:
         data = self._read_json()
         force = data.get("force", False)
@@ -1709,7 +1771,10 @@ class _Handler(BaseHTTPRequestHandler):
                 new_card = parsed[0]
                 original: Card = ref["card"]
                 new_card.source, new_card.chunk = original.source, original.chunk
-                for key in ("_kp_id", "_kp_topic", "_kp_importance"):
+                for key in (
+                    "_kp_id", "_kp_topic", "_kp_importance", "_expected_kind",
+                    "_variant_of", "_variant_operation", "_variant_basis", "_variant_answer_basis",
+                ):
                     if key in original.fields:
                         new_card.fields[key] = original.fields[key]
                 failure = validate(new_card, ref["chunk"], outcome.profile)

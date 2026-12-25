@@ -62,3 +62,12 @@ def test_web_uses_four_step_workflow_shell_and_two_pane_plan_review():
     assert ".workflow-nav" in APP_CSS and "position: sticky" in APP_CSS
     assert ".plan-workspace { display: grid;" in APP_CSS
     assert "@media (max-width: 940px)" in APP_CSS
+
+
+def test_retry_channel_and_apply_kind_are_visible_in_web_contracts():
+    assert 'id="step2BuildBtn"' in INDEX_HTML and 'id="previewBackBtn"' in INDEX_HTML
+    assert 'id="retryJobBtn"' in INDEX_HTML and 'id="planRetryBtn"' in INDEX_HTML
+    assert "function retryCurrentJob()" in APP_JS and "/retry`" in APP_JS
+    assert "state.job.plan_selections" in APP_JS
+    assert "apply: '变式出题'" in APP_JS
+    assert 'apply": "变式出题"' in (ROOT / "src" / "ankiauto" / "constants.py").read_text(encoding="utf-8")

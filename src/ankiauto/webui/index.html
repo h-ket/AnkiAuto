@@ -240,6 +240,10 @@
         <span class="progress-controls-hint">暂停后，已发出的模型请求会先收尾，不再发起新请求；继续时从剩余分块接着跑。</span>
       </div>
       <div id="progressError" class="alert-inline hidden" role="alert"></div>
+      <div id="progressRetryRow" class="progress-controls hidden">
+        <button id="retryJobBtn" class="btn btn-primary btn-small" type="button">重新请求失败分块</button>
+        <span class="progress-controls-hint">已成功的分块直接命中缓存，只重新请求失败的分块。</span>
+      </div>
       <div id="chunkProgressList" class="chunk-list"></div>
     </section>
 
@@ -260,6 +264,7 @@
           <div class="plan-actions">
             <button id="planSelectAllBtn" class="btn btn-ghost btn-small" type="button">全选</button>
             <button id="planSelectNoneBtn" class="btn btn-ghost btn-small" type="button">全不选</button>
+            <button id="planRetryBtn" class="btn btn-primary btn-small hidden" type="button">重试失败分块</button>
             <button id="planRestartBtn" class="btn btn-ghost btn-small plan-restart" type="button">放弃并重新开始</button>
           </div>
           <p id="planReviewError" class="alert-inline hidden" role="alert"></p>
@@ -272,7 +277,7 @@
             <div id="planRawContent" class="plan-raw-content"></div>
           </details>
           <div class="plan-confirm-dock">
-            <div><small>阶段 1 已完成 · 暂未调用制卡模型</small><strong id="planDockCount">已选 0 条知识点</strong></div>
+            <div><small id="planDockStatus">阶段 1 已完成 · 暂未调用制卡模型</small><strong id="planDockCount">已选 0 条知识点</strong></div>
             <button id="planApproveBtn" class="btn btn-primary" type="button">确认并生成卡片</button>
           </div>
         </aside>

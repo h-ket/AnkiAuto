@@ -186,6 +186,27 @@ def test_rejection_reason_has_chinese_ui_label():
     assert "知识计划" in reason_label("card kind def does not match planned kind quote")
 
 
+def test_apply_variant_requires_verbatim_premises_and_answer_anchor():
+    text = "牛顿第二定律：F=ma。质量不变时，合力加倍则加速度加倍。"
+    chunk_obj = Chunk(text=text, source="physics.md", index=0)
+    evidence = "质量不变时，合力加倍则加速度加倍。"
+    card = Card(
+        kind="apply", front="质量不变时，若合力变为原来的 2 倍，加速度怎样变化？", back="加速度加倍",
+        evidence=evidence,
+        fields={"_variant_operation": "application", "_variant_basis": "合力加倍", "_variant_answer_basis": "加速度加倍"},
+    )
+    assert validate(card, chunk_obj, STEM) is None
+    wrong_operation = Card(**{**card.__dict__, "fields": {**card.fields, "_variant_operation": "guess"}})
+    assert "supported variant operation" in (validate(wrong_operation, chunk_obj, STEM) or "")
+    missing_premise = Card(**{**card.__dict__, "fields": {**card.fields, "_variant_basis": ""}})
+    assert "no source premises" in (validate(missing_premise, chunk_obj, STEM) or "")
+    invented_premise = Card(**{**card.__dict__, "fields": {**card.fields, "_variant_basis": "摩擦力忽略不计"}})
+    assert "not found verbatim in evidence" in (validate(invented_premise, chunk_obj, STEM) or "")
+    unanchored_back = Card(**{**card.__dict__, "back": "无法判断"})
+    assert "grounded answer anchor" in (validate(unanchored_back, chunk_obj, STEM) or "")
+    assert "原文前提" in reason_label("apply card has no source premises")
+
+
 def test_validate_all_partitions():
     cards = [
         Card(kind="def", front="高斯定理是什么？", back="A"),

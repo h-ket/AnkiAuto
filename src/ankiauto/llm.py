@@ -136,6 +136,25 @@ def _as_tags(value) -> list[str]:
     return []
 
 
+def _as_lines(value) -> list[str]:
+    if isinstance(value, list):
+        return [str(item).strip() for item in value if str(item).strip()]
+    if isinstance(value, str):
+        return [item.strip() for item in re.split(r"[\n；;]+", value) if item.strip()]
+    return []
+
+
+def variant_fields(raw: dict) -> dict[str, str]:
+    """Persist explicit grounding metadata for a transformed ``apply`` card."""
+    if _as_str(raw.get("kind")).lower() != "apply" and not raw.get("operation"):
+        return {}
+    return {
+        "_variant_operation": _as_str(raw.get("operation")),
+        "_variant_basis": "\n".join(_as_lines(raw.get("basis"))),
+        "_variant_answer_basis": "\n".join(_as_lines(raw.get("answer_basis"))),
+    }
+
+
 def to_cards(payload: dict, profile: Profile) -> list[Card]:
     raw_cards = payload.get("cards")
     if not isinstance(raw_cards, list):
@@ -177,6 +196,7 @@ def to_cards(payload: dict, profile: Profile) -> list[Card]:
                 back=back,
                 tags=tags,
                 evidence=_as_str(raw.get("evidence")),
+                fields=variant_fields(raw),
             )
         )
     return cards

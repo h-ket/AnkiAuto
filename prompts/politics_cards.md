@@ -30,6 +30,11 @@
 4. time（时间线）
 - front 问明确的时间、会议、事件或对应关系（写清主体，避免“这发生在哪一年”这类无上下文问法）；
 - back 写原文中的准确时间/会议/事件答案（计划 focus 对应的原文短语），必须逐字出现在 evidence 中；不要把多个事件合并成含糊答案。
+5. 可选附加 apply（变式出题，不替代上述主卡）
+- 对已批准的知识点，除按规定 kind 输出唯一主卡外，可额外输出至多一张 apply 变式卡，id 必须是 `<原知识点id>::apply`，kind 必须是 `apply`；
+- 只做原文严格支持的换问法、情境应用、反例边界、一步计算或对比。不得引入原文没有的事实、政策、会议、人物、数字或结论；
+- front 是新的完整问题情境，可重述前提但不得歪曲原文；back 是简洁答案；operation 只能是 rephrase / application / counterexample / calculation / comparison；
+- evidence 必须逐字复制计划依据；basis 数组列出变式用到的原文前提，answer_basis 数组列出答案锚点；basis 与 answer_basis 的每一项都必须是 evidence 中连续原文，且 back 必须包含至少一个 answer_basis 原文片段。无法满足就不输出附加卡。
 
 【输出 JSON，只输出 JSON】
-{"cards":[{"id":"kp1","kind":"point|quote|distinguish|time","front":"...","back":"...","evidence":"...","tags":["..."]}]}
+{"cards":[{"id":"kp1","kind":"point|quote|distinguish|time","front":"...","back":"...","evidence":"...","tags":["..."]},{"id":"kp1::apply","kind":"apply","front":"...","back":"...","evidence":"...","tags":["..."],"operation":"rephrase|application|counterexample|calculation|comparison","basis":["原文前提1"],"answer_basis":["原文答案锚点"]}]}

@@ -38,17 +38,17 @@ class Profile:
 PROFILES: dict[str, Profile] = {
     "stem": Profile(
         name="stem",
-        title="理工科：定义 / 条件 / 推导 / 反例 / 算例",
-        kinds=("def", "cond", "step", "trap", "calc"),
+        title="理工科：定义 / 条件 / 推导 / 反例 / 算例 / 严格变式出题",
+        kinds=("def", "cond", "step", "trap", "calc", "apply"),
         prompt_file="stem.md",
-        validators=("common", "no_banned_phrases", "atomize", "back_len"),
+        validators=("common", "no_banned_phrases", "atomize", "back_len", "variant_grounding"),
         csv_columns=("front", "back", "tags", "kind"),
         deck_suffix="STEM",
     ),
     "politics": Profile(
         name="politics",
-        title="思政：原文填空 / 要点简答 / 易混辨析 / 时间线",
-        kinds=("quote", "point", "distinguish", "time"),
+        title="思政：原文填空 / 要点简答 / 易混辨析 / 时间线 / 附加变式",
+        kinds=("quote", "point", "distinguish", "time", "apply"),
         prompt_file="politics.md",
         validators=(
             "common",
@@ -59,6 +59,7 @@ PROFILES: dict[str, Profile] = {
             "politics_quality",
             "point_count",
             "quote_cloze",
+            "variant_grounding",
         ),
         csv_columns=("front", "back", "tags", "kind"),
         deck_suffix="思政",
@@ -103,5 +104,7 @@ def model_instructions(profile: Profile) -> str:
     kinds = " | ".join(profile.kinds)
     return (
         'Output JSON only: {"cards": [{"kind": kind, "front": str, "back": str, '
-        f'"tags": [str], "evidence": str}}]}}  where kind is one of: {kinds}.'
+        f'"tags": [str], "evidence": str, "operation": str (apply only), '
+        '"basis": [str] (apply only), "answer_basis": [str] (apply only)}]}  '
+        f'where kind is one of: {kinds}.'
     )

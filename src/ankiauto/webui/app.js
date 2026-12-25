@@ -8,13 +8,13 @@
   const $ = (id) => document.getElementById(id);
 
   const PROFILE_META = {
-    stem: { glyph: '理', short: '理工科', desc: '定义 · 条件 · 推导 · 反例 · 算例' },
-    politics: { glyph: '政', short: '思政', desc: '原文填空 · 要点简答 · 辨析 · 时间线' },
+    stem: { glyph: '理', short: '理工科', desc: '定义 · 条件 · 推导 · 反例 · 算例 · 变式' },
+    politics: { glyph: '政', short: '思政', desc: '原文填空 · 要点简答 · 辨析 · 时间线 · 变式' },
     lang: { glyph: '语', short: '语言', desc: '认词 · 产出 · 语境填空 · 一词三卡' },
   };
   const KIND_LABELS = {
     def: '定义', cond: '条件', step: '推导', trap: '反例 / 易错', calc: '算例',
-    quote: '原文填空', point: '要点简答', distinguish: '易混辨析', time: '时间线', vocab: '词汇',
+    quote: '原文填空', point: '要点简答', distinguish: '易混辨析', time: '时间线', vocab: '词汇', apply: '变式出题',
   };
   const ZOTERO_TYPE_LABELS = {
     journalArticle: '期刊论文', book: '图书', bookSection: '图书章节', conferencePaper: '会议论文',
@@ -594,9 +594,60 @@
   }
 
   function retryFailedChunks() {
+    if (state.job && state.job.stage === 'cards' && state.job.plan_selections) {
+      retryCurrentJob();
+      return;
+    }
     if (!state.lastBuildPayload || isLocked()) return;
     showToast('正在重试失败分块；已成功的分块会直接使用缓存');
     doBuild(state.lastBuildPayload);
+  }
+
+  async function retryCurrentJob() {
+    const job = state.job;
+    if (!job || !job.id || state.planSubmitting || state.pausePending) return;
+    state.planSubmitting = true;
+    $('retryJobBtn').disabled = true;
+    $('planRetryBtn').disabled = true;
+    const retryingPlan = job.stage === 'plan';
+    try {
+      await api(`/api/jobs/${encodeURIComponent(job.id)}/retry`, { method: 'POST', jsonBody: {} });
+      if (!state.job || state.job.id !== job.id) return;
+      state.planSubmitting = false;
+      state.busy = true;
+      state.job.error = null;
+      state.job.failed_chunks = 0;
+      state.job.failure_details = [];
+      state.chunkListSignature = '';
+      if (retryingPlan) {
+        resetPlanReview();
+        state.job.status = 'running';
+        state.job.phase = 'preparing';
+        state.job.stage = 'plan';
+        setWorkflowStep(3, false);
+      } else {
+        state.result = null;
+        state.resultTab = 'cards';
+        renderResults();
+        state.job.status = 'running';
+        state.job.phase = 'generating';
+        state.job.stage = 'cards';
+        setWorkflowStep(4, false);
+      }
+      renderProgress();
+      updateControls();
+      showToast('正在重新请求失败分块；已成功的分块命中缓存，不重复扣费');
+      schedulePoll(job.id, 120);
+    } catch (err) {
+      state.planSubmitting = false;
+      $('retryJobBtn').disabled = false;
+      $('planRetryBtn').disabled = false;
+      if (retryingPlan && state.planDoc) {
+        $('planReviewError').textContent = `无法重试：${err.message}`;
+        $('planReviewError').classList.remove('hidden');
+      }
+      showToast(`无法重新请求：${err.message}`, true);
+    }
   }
 
   function schedulePoll(jobId, delay = 350) {
@@ -768,8 +819,8 @@
       note = '其余通过校验的结果已保留，可下载';
     } else {
       iconKind = 'failed';
-      title = job.error === '没有卡通过校验' ? '没有卡片通过校验' : '生成失败';
-      note = job.result_ready ? '可以查看下方的丢弃原因' : '';
+      title = job.error === '没有卡通过校验' ? '没有卡片通过校验' : (planStage ? '知识计划生成失败' : '生成失败');
+      note = job.result_ready ? '可以查看下方的丢弃原因' : '可重新请求失败的分块；已成功的请求不会重复扣费';
     }
     setProgressIcon(iconKind);
     $('progressTitle').textContent = title;
@@ -813,6 +864,9 @@
       errorBox.classList.add('hidden');
       errorBox.textContent = '';
     }
+    const retryable = status === 'failed' && !job.result_ready && (planStage || Boolean(job.plan_selections));
+    $('progressRetryRow').classList.toggle('hidden', !retryable);
+    $('retryJobBtn').disabled = !retryable || state.busy;
 
     const list = $('chunkProgressList');
     applyWorkflowStep();
@@ -1541,9 +1595,11 @@
 
   function updatePlanReviewControls() {
     const count = selectedPlanCount();
+    const failed = Number(state.planDoc && state.planDoc.failures) || 0;
     $('planSelectedCount').textContent = `已选 ${count} 条`;
     $('planDockCount').textContent = `已选 ${count} 条知识点`;
-    $('planApproveBtn').disabled = state.planSubmitting || count === 0;
+    $('planApproveBtn').disabled = state.planSubmitting || count === 0 || failed > 0;
+    $('planRetryBtn').disabled = state.planSubmitting;
     $('planSelectAllBtn').disabled = state.planSubmitting;
     $('planSelectNoneBtn').disabled = state.planSubmitting;
     $('planRestartBtn').disabled = state.planSubmitting;
@@ -1555,7 +1611,22 @@
     const list = $('planReviewList');
     list.replaceChildren();
     if (!plan || !state.planSelected) return;
-    $('planReviewSubtitle').textContent = `共 ${plan.total} 个分块、${plan.point_count} 条候选知识点。只有勾选的知识点才会调用模型制卡；未勾选的记录为人工跳过。`;
+    const failed = Number(plan.failures) || 0;
+    $('planReviewSubtitle').textContent = failed
+      ? `共 ${plan.total} 个分块，其中 ${failed} 块请求失败，已成功的分块保留。请先「重试失败分块」；全部成功并确认前不会制卡。`
+      : `共 ${plan.total} 个分块、${plan.point_count} 条候选知识点。只有勾选的知识点才会调用模型制卡；未勾选的记录为人工跳过。`;
+    $('planRetryBtn').classList.toggle('hidden', failed === 0);
+    $('planDockStatus').textContent = failed
+      ? `阶段 1 有 ${failed} 块失败 · 暂未调用制卡模型`
+      : '阶段 1 已完成 · 暂未调用制卡模型';
+    if (failed) {
+      const detail = (plan.failure_details || []).map((item) => `${item.label}：${item.error}`).join('；');
+      $('planReviewError').textContent = `请求失败：${detail || `${failed} 个分块失败`}`;
+      $('planReviewError').classList.remove('hidden');
+    } else {
+      $('planReviewError').classList.add('hidden');
+      $('planReviewError').textContent = '';
+    }
     for (const section of plan.sections) {
       const group = state.planSelected[section.section - 1] || new Set();
       const box = el('div', 'plan-section');
@@ -2323,6 +2394,8 @@
       renderPlanReview();
     });
     $('planApproveBtn').addEventListener('click', approvePlan);
+    $('planRetryBtn').addEventListener('click', retryCurrentJob);
+    $('retryJobBtn').addEventListener('click', retryCurrentJob);
     $('planRestartBtn').addEventListener('click', () => {
       if (state.lastBuildPayload && !state.planSubmitting) {
         clearTimeout(state.pollTimer);
