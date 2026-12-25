@@ -524,17 +524,32 @@ def build_plan(
         raise BuildError("输入里没有可读内容")
     total = min(len(chunks), int(limit)) if limit else len(chunks)
     planned = chunks[:total]
-    sections: list[dict[str, Any]] = []
-    failures = 0
-    details: list[dict[str, Any]] = []
-    sink({"type": "prepared", "total": total, "chunks": [
+    try:
+        workers = int(cfg.get("concurrency", 3))
+    except (TypeError, ValueError) as exc:
+        raise BuildError("并发分块数 concurrency 必须是整数") from exc
+    if workers < 1:
+        raise BuildError("并发分块数 concurrency 至少为 1")
+    workers = min(workers, 8)
+    emit_lock = threading.Lock()
+    sink: Notify = notify or (lambda _event: None)
+
+    def emit(event: dict[str, Any]) -> None:
+        with emit_lock:
+            sink(event)
+
+    emit({"type": "prepared", "total": total, "chunks": [
         {"index": i, "label": c.label, "chars": len(c.text)} for i, c in enumerate(planned, start=1)
     ]})
     cache = CardCache(cache_root or Path.cwd(), enabled=not no_cache)
     cache_model = str(cfg.get("model", ""))
     fingerprint = "politics-plan::" + politics_plan_prompt()
-    for position, chunk in enumerate(planned, start=1):
-        sink({"type": "chunk_start", "index": position, "total": total, "label": chunk.label, "chars": len(chunk.text)})
+    control = cfg.get("_control")
+
+    def run_plan_chunk(position: int, chunk: Chunk) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+        if control is not None:
+            control.wait_if_paused()
+        emit({"type": "chunk_start", "index": position, "total": total, "label": chunk.label, "chars": len(chunk.text)})
         chunk_started = time.time()
         key = cache.key(profile, cache_model, fingerprint, chunk.text)
         cached = cache.get_entry(key)
@@ -552,12 +567,10 @@ def build_plan(
                 cache.put_entry(key, [], meta)
                 from_cache = False
         except LLMError as exc:
-            failures += 1
-            details.append({"index": position, "label": chunk.label, "error": str(exc)})
-            sink({"type": "chunk_done", "index": position, "total": total, "label": chunk.label, "status": "failed", "error": str(exc), "duration": round(time.time() - chunk_started, 2)})
-            continue
+            emit({"type": "chunk_done", "index": position, "total": total, "label": chunk.label, "status": "failed", "error": str(exc), "duration": round(time.time() - chunk_started, 2)})
+            return None, {"index": position, "label": chunk.label, "error": str(exc)}
         points = metadata_points = knowledge_from_meta(meta)
-        sections.append({
+        section = {
             "section": position,
             "source": chunk.source,
             "chunk": chunk.index,
@@ -568,12 +581,29 @@ def build_plan(
             "theme": str(meta.get("theme") or ""),
             "points": [asdict(point) for point in metadata_points],
             "skipped": list(meta.get("skipped") or []),
-        })
-        sink({"type": "chunk_done", "index": position, "total": total, "label": chunk.label, "status": "ok", "kept": 0, "dropped": 0, "points": len(points), "cached": from_cache, "recovered": False, "duration": round(time.time() - chunk_started, 2)})
+        }
+        emit({"type": "chunk_done", "index": position, "total": total, "label": chunk.label, "status": "ok", "kept": 0, "dropped": 0, "points": len(points), "cached": from_cache, "recovered": False, "duration": round(time.time() - chunk_started, 2)})
+        return section, None
+
+    work = list(enumerate(planned, start=1))
+    if workers > 1 and len(work) > 1:
+        with ThreadPoolExecutor(max_workers=min(workers, len(work)), thread_name_prefix="ankiauto-plan") as pool:
+            completed = list(pool.map(lambda pair: run_plan_chunk(pair[0], pair[1]), work))
+    else:
+        completed = [run_plan_chunk(position, chunk) for position, chunk in work]
+    sections: list[dict[str, Any]] = []
+    details: list[dict[str, Any]] = []
+    for section, detail in completed:
+        if detail is not None:
+            details.append(detail)
+        elif section is not None:
+            sections.append(section)
+    if control is not None:
+        control.wait_if_paused()
     outcome = PlanOutcome(
         profile=profile, cfg=dict(cfg), chunks=planned, total=total,
         deck_name=deck or f"{inputs[0].stem}·{profile.deck_suffix or profile.name}",
-        sections=sections, failures=failures, failure_details=details, elapsed=time.time() - started,
+        sections=sections, failures=len(details), failure_details=details, elapsed=time.time() - started,
     )
     return outcome
 
@@ -619,16 +649,32 @@ def build_cards_from_plan(
     started = time.time()
     total = plan.total
     chunks = plan.chunks
-    sink({"type": "prepared", "total": total, "chunks": [
+    try:
+        workers = int(cfg.get("concurrency", 3))
+    except (TypeError, ValueError) as exc:
+        raise BuildError("并发分块数 concurrency 必须是整数") from exc
+    if workers < 1:
+        raise BuildError("并发分块数 concurrency 至少为 1")
+    workers = min(workers, 8)
+    emit_lock = threading.Lock()
+
+    def emit(event: dict[str, Any]) -> None:
+        with emit_lock:
+            sink(event)
+
+    emit({"type": "prepared", "total": total, "chunks": [
         {"index": i, "label": chunk.label, "chars": len(chunk.text)} for i, chunk in enumerate(chunks, start=1)
     ]})
     cache = CardCache(cache_root or Path.cwd(), enabled=not no_cache)
     cache_model = str(cfg.get("model", ""))
     results: list[ChunkResult] = []
-    failures = 0
     failure_details: list[dict[str, Any]] = []
-    for position, chunk in enumerate(chunks, start=1):
-        sink({"type": "chunk_start", "index": position, "total": total, "label": chunk.label, "chars": len(chunk.text)})
+    control = cfg.get("_control")
+
+    def run_plan_card(position: int, chunk: Chunk) -> tuple[ChunkResult | None, dict[str, Any] | None]:
+        if control is not None:
+            control.wait_if_paused()
+        emit({"type": "chunk_start", "index": position, "total": total, "label": chunk.label, "chars": len(chunk.text)})
         chunk_started = time.time()
         points = approved[position]
         raw_meta = {
@@ -654,18 +700,32 @@ def build_cards_from_plan(
                 cache.put_entry(key, raw_cards, raw_meta)
                 from_cache = False
         except LLMError as exc:
-            failures += 1
-            failure_details.append({"index": position, "label": chunk.label, "error": str(exc)})
-            sink({"type": "chunk_done", "index": position, "total": total, "label": chunk.label, "status": "failed", "error": str(exc), "duration": round(time.time() - chunk_started, 2)})
-            continue
+            emit({"type": "chunk_done", "index": position, "total": total, "label": chunk.label, "status": "failed", "error": str(exc), "duration": round(time.time() - chunk_started, 2)})
+            return None, {"index": position, "label": chunk.label, "error": str(exc)}
         for card in raw_cards:
             card.source, card.chunk = chunk.source, chunk.index
         kept, dropped = validate_all(raw_cards, chunk, profile)
-        results.append(ChunkResult(
+        chunk_result = ChunkResult(
             chunk=chunk, cards=kept, dropped=dropped, cached=from_cache, knowledge=points,
             skipped=list(raw_meta["skipped"]), plan_title=str(raw_meta["section_title"]), plan_theme=str(raw_meta["theme"]),
-        ))
-        sink({"type": "chunk_done", "index": position, "total": total, "label": chunk.label, "status": "ok", "kept": len(kept), "dropped": len(dropped), "points": len(points), "cached": from_cache, "recovered": False, "duration": round(time.time() - chunk_started, 2)})
+        )
+        emit({"type": "chunk_done", "index": position, "total": total, "label": chunk.label, "status": "ok", "kept": len(kept), "dropped": len(dropped), "points": len(points), "cached": from_cache, "recovered": False, "duration": round(time.time() - chunk_started, 2)})
+        return chunk_result, None
+
+    work = list(enumerate(chunks, start=1))
+    if workers > 1 and len(work) > 1:
+        with ThreadPoolExecutor(max_workers=min(workers, len(work)), thread_name_prefix="ankiauto-plan-cards") as pool:
+            completed = list(pool.map(lambda pair: run_plan_card(pair[0], pair[1]), work))
+    else:
+        completed = [run_plan_card(position, chunk) for position, chunk in work]
+    for chunk_result, detail in completed:
+        if detail is not None:
+            failure_details.append(detail)
+        elif chunk_result is not None:
+            results.append(chunk_result)
+    failures = len(failure_details)
+    if control is not None:
+        control.wait_if_paused()
 
     accepted = [card for result in results for card in result.cards]
     dropped_all = [drop for result in results for drop in result.dropped]
@@ -681,7 +741,7 @@ def build_cards_from_plan(
     guide_outputs.append(guide_path)
     outputs: list[Path] = []
     if accepted:
-        sink({"type": "exporting", "accepted": len(accepted), "dropped": len(dropped_all)})
+        emit({"type": "exporting", "accepted": len(accepted), "dropped": len(dropped_all)})
         for kind, target in planned_outputs(deck_name, fmt, output_path, output_dir=output_dir):
             outputs.append(write_csv(accepted, profile, target) if kind == "csv" else build_apkg(accepted, profile, deck_name, target))
         outputs.extend(guide_outputs)
@@ -693,5 +753,5 @@ def build_cards_from_plan(
         elapsed=time.time() - started, deck_name=deck_name, outputs=outputs,
         failure_details=failure_details, study_map=study_map,
     )
-    sink({"type": "finished", "exit_code": outcome.exit_code, "accepted": len(accepted), "dropped": len(dropped_all)})
+    emit({"type": "finished", "exit_code": outcome.exit_code, "accepted": len(accepted), "dropped": len(dropped_all)})
     return outcome

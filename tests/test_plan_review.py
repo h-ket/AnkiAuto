@@ -214,3 +214,58 @@ def test_failed_plan_chunk_can_be_retried_without_repeating_successful_requests(
         assert len(json.loads(raw)["cards"]) == 2
     finally:
         server.shutdown(); server.server_close(); thread.join(timeout=5); server.cleanup()
+
+
+def test_staged_plan_and_cards_process_chunks_concurrently_with_cap(tmp_path, monkeypatch):
+    lock = threading.Lock()
+    active = {"plan": 0, "cards": 0}
+    peak = {"plan": 0, "cards": 0}
+
+    def fake_plan(cfg, chunk):
+        with lock:
+            active["plan"] += 1
+            peak["plan"] = max(peak["plan"], active["plan"])
+        try:
+            time.sleep(0.08)
+            ident = f"kp-{chunk.index}"
+            return [KnowledgePoint(
+                id=ident, topic=f"主题{ident}", statement=f"结论{ident}", kind="point",
+                importance="core", why="值得", route_reason="简答", evidence=f"依据{ident}",
+                source=chunk.source, chunk=chunk.index,
+            )], [], f"章节{chunk.index}", ""
+        finally:
+            with lock:
+                active["plan"] -= 1
+
+    def fake_cards(cfg, chunk, points):
+        with lock:
+            active["cards"] += 1
+            peak["cards"] = max(peak["cards"], active["cards"])
+        try:
+            time.sleep(0.08)
+            return [Card(
+                kind="point", front=f"{point.topic}是什么？", back=point.statement,
+                fields={"_kp_id": point.id, "_expected_kind": "point"},
+            ) for point in points]
+        finally:
+            with lock:
+                active["cards"] -= 1
+
+    monkeypatch.setattr(service, "plan_politics_chunk", fake_plan)
+    monkeypatch.setattr(service, "write_planned_cards", fake_cards)
+    monkeypatch.setattr(service, "validate_all", lambda cards, chunk, profile: (cards, []))
+    source = tmp_path / "concurrent.md"
+    source.write_text("\n\n".join(f"# 章节{i}\n\n" + "甲乙丙丁。" * 20 for i in range(5)), encoding="utf-8")
+    cfg = {
+        "provider": "openai", "model": "test-model", "base_url": "http://127.0.0.1:9/v1",
+        "api_key": "dummy", "chunk_size": 150, "concurrency": 3, "timeout": 5,
+    }
+    plan = service.build_plan([source], cfg, cache_root=tmp_path / "cache", no_cache=True)
+    assert len(plan.sections) == 5 and plan.failures == 0
+    assert 2 <= peak["plan"] <= 3
+    selections = [[f"kp-{section['chunk']}"] for section in plan.sections]
+    outcome = service.build_cards_from_plan(
+        plan, selections, cache_root=tmp_path / "cache", no_cache=True, output_dir=tmp_path / "out",
+    )
+    assert outcome.failures == 0 and len(outcome.accepted) == 5
+    assert 2 <= peak["cards"] <= 3

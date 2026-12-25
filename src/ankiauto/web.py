@@ -597,10 +597,13 @@ class AnkiAutoHTTPServer(ThreadingHTTPServer):
         job.plan_inputs = list(inputs)
         job.plan_limit = limit
         job.plan_no_cache = no_cache
+        control = RunControl()
+        job.control = control
+        run_cfg = {**cfg, "_control": control}
         with self._state_lock:
             self.jobs[job_id] = job
         thread = threading.Thread(
-            target=self._run_plan_job, args=(job, inputs, dict(cfg), limit, no_cache),
+            target=self._run_plan_job, args=(job, inputs, run_cfg, limit, no_cache),
             name=f"ankiauto-plan-{job_id}", daemon=True,
         )
         thread.start()
@@ -650,6 +653,12 @@ class AnkiAutoHTTPServer(ThreadingHTTPServer):
             job.failed_chunks = 0
             job.cached_chunks = 0
             job.failure_details = []
+            control = RunControl()
+            job.control = control
+            if job.plan_outcome is not None:
+                job.plan_outcome.cfg["_control"] = control
+            if job.plan_cfg is not None:
+                job.plan_cfg["_control"] = control
         thread = threading.Thread(
             target=self._run_cards_from_plan, args=(job, selections),
             name=f"ankiauto-plan-cards-{job.id}", daemon=True,
@@ -677,7 +686,10 @@ class AnkiAutoHTTPServer(ThreadingHTTPServer):
             job.failed_chunks = 0
             job.cached_chunks = 0
             job.failure_details = []
-            args = (list(job.plan_inputs), dict(job.plan_cfg or {}), job.plan_limit, job.plan_no_cache)
+            control = RunControl()
+            job.control = control
+            retry_cfg = {**(job.plan_cfg or {}), "_control": control}
+            args = (list(job.plan_inputs), retry_cfg, job.plan_limit, job.plan_no_cache)
         thread = threading.Thread(
             target=self._run_plan_job, args=(job, *args),
             name=f"ankiauto-plan-retry-{job.id}", daemon=True,

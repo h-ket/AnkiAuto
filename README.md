@@ -14,16 +14,16 @@ AnkiAuto 是一个仓库、一个产品版本。CLI 与 Web 只是同一快照�
 
 | 标识 | 当前值 | 含义 |
 |---|---|---|
-| **AnkiAuto** | `v0.5.0` | 整个仓库/产品快照；CLI 与 Web 共用 |
+| **AnkiAuto** | `v0.5.1` | 整个仓库/产品快照；CLI 与 Web 共用 |
 | API | `v1` | 兼容标识：Web 页面与本地服务之间的接口协议，不是产品版本 |
 | Cache | `v6` | 中间产物缓存格式，与产品版本无关 |
 
 ```bat
-ankiauto.cmd --version       :: AnkiAuto v0.5.0 (CLI)
-ankiauto.cmd web --version   :: AnkiAuto v0.5.0 (Web · API v1)
+ankiauto.cmd --version       :: AnkiAuto v0.5.1 (CLI)
+ankiauto.cmd web --version   :: AnkiAuto v0.5.1 (Web · API v1)
 ```
 
-Web 启动时先打印 `AnkiAuto v0.5.0 · Local Web · API v1`；页面底部显示 `AnkiAuto v0.5.0 · Web · API v1`。`/api/health` 与 `/api/config` 都返回产品 `version` 和兼容标识 `api_version`。产品版本定义在 `src/ankiauto/version.py`；只有将来 CLI 与 Web 确实拆成独立仓库或独立安装包时，才需要重新考虑分开版本。
+Web 启动时先打印 `AnkiAuto v0.5.1 · Local Web · API v1`；页面底部显示 `AnkiAuto v0.5.1 · Web · API v1`。`/api/health` 与 `/api/config` 都返回产品 `version` 和兼容标识 `api_version`。产品版本定义在 `src/ankiauto/version.py`；只有将来 CLI 与 Web 确实拆成独立仓库或独立安装包时，才需要重新考虑分开版本。
 
 ## 公开版本与私有数据
 
@@ -86,7 +86,7 @@ ankiauto-gui.cmd
 
 - **离线演示（mock）**：不请求模型，用本地假数据验证整个流程；与真实生成的缓存分开存放，不会互相冒用。
 - **忽略缓存**：强制重新调用模型；不勾选时相同材料、模型和提示词会命中 `./.ankiauto/cache/` 不再计费。
-- **并发分块**：同时处理的独立分块数，1–8，默认 3。不同分块并行请求模型，因此整本书明显更快；真实 Web 思政的知识盘点和制卡之间会暂停等待人工确认。
+- **并发分块**：同时处理的独立分块数，1–8，默认 3。直接生成、真实 Web 思政的知识计划阶段、人工确认后的制卡阶段以及失败重试都复用同一并发上限（每个阶段最多同时请求 `concurrency` 块）；阶段之间仍会等待人工确认。并发执行时进度事件和结果仍按原分块顺序整理，缓存线程安全。
 - **不限制每块卡片数量**：计划里有多少个真正值得学的知识点，就生成多少张卡；不再按每块 4 张截断，质量由筛选标准与确定性闸门把关。
 
 ### 模型配置

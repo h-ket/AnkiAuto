@@ -4,6 +4,17 @@ All notable changes to AnkiAuto are recorded here as a personal project history.
 The repository, CLI, and Web share one product version. Annotated version tags
 mark source snapshots; a tag does not imply a GitHub Release.
 
+## AnkiAuto v0.5.1 — 2026-12-25
+
+### Fixed
+
+- The staged real-politics plan and card phases now use the configured
+  `concurrency` (1–8, default 3) with an emit lock and deterministic result
+  ordering, instead of processing chunks sequentially. Retry invocations reuse
+  the same parallel workers and cache, so only failed chunks spend model calls.
+- Staged jobs now receive fresh cooperative run controls for planning, cards,
+  and retries so pause/resume works in both phases.
+
 ## AnkiAuto v0.5.0 — 2026-12-25
 
 ### Added

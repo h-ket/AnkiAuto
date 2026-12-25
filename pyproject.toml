@@ -1,6 +1,6 @@
 [project]
 name = "ankiauto"
-version = "0.5.0"
+version = "0.5.1"
 description = "Notes to Anki cards, with per-subject profiles (STEM / 思政 / language)"
 readme = "README.md"
 requires-python = ">=3.11"
