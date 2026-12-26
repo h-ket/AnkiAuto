@@ -260,6 +260,7 @@ def test_web_second_pass_reviews_dropped_card_and_rebuilds_outputs(tmp_path, mon
             "checked": 3,
             "confirmed": 1,
             "suggested": 2,
+            "filtered": 0,
             "unresolved": 0,
             "applied": 0,
             "failed_groups": 0,
@@ -278,7 +279,7 @@ def test_web_second_pass_reviews_dropped_card_and_rebuilds_outputs(tmp_path, mon
 
         # Quality removal is applied first, then the repaired card is promoted from dropped.
         status, _, body = _json(base, f"/api/jobs/{job_id}/audit/a1/accept", {})
-        assert status == 200, body
+        assert status == 200, json.loads(body).get("error")
         removed = json.loads(body)
         assert removed["result"]["summary"]["accepted"] == 1
         assert removed["result"]["summary"]["dropped"] == 3
@@ -289,7 +290,7 @@ def test_web_second_pass_reviews_dropped_card_and_rebuilds_outputs(tmp_path, mon
 
         # Accepting the fix must re-run validators and rebuild both download files.
         status, _, body = _json(base, f"/api/jobs/{job_id}/audit/d0/accept", {})
-        assert status == 200, body
+        assert status == 200, json.loads(body).get("error")
         accepted = json.loads(body)
         assert accepted["result"]["summary"]["accepted"] == 2
         assert accepted["result"]["summary"]["dropped"] == 2
@@ -316,6 +317,129 @@ def test_web_second_pass_reviews_dropped_card_and_rebuilds_outputs(tmp_path, mon
         # The accepted suggestion cannot be applied twice.
         status, _, body = _json(base, f"/api/jobs/{job_id}/audit/d0/accept", {})
         assert status == 409
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+        server.cleanup()
+
+
+def test_audit_action_gate_rejects_removing_last_accepted_card():
+    text = "社会存在决定社会意识。"
+    card = _card("quote", "社会存在决定{{c1::社会意识}}。", "", text)
+    chunk = Chunk(text=text, source=card.source, index=0, heading="")
+    item = {"id": "a0", "status": "drop_suggested", "issues": ["低价值"]}
+    ref = {"origin": "accepted", "card": card, "drop": None, "chunk": chunk}
+    with pytest.raises(review.AuditAcceptError, match="最后一张"):
+        review.apply_audit_action(item, ref, POLITICS, [card], [])
+    # A failed gate never mutates caller-owned deck lists.
+    accepted = [card]
+    with pytest.raises(review.AuditAcceptError):
+        review.apply_audit_action(item, ref, POLITICS, accepted, [])
+    assert accepted == [card]
+
+
+def test_web_audit_auto_filters_invalid_fixes_and_accepts_all_valid_actions(tmp_path, monkeypatch):
+    monkeypatch.setenv("ANKIAUTO_API_KEY", "dummy-review-key")
+    monkeypatch.setattr("ankiauto.config.config_path", lambda: tmp_path / "absent.toml")
+    source_text = "社会存在决定社会意识，社会意识对社会存在具有能动的反作用。"
+    sentence1 = "社会存在决定社会意识。"
+    sentence2 = "社会意识对社会存在具有能动的反作用。"
+    generated = [
+        _card("quote", "社会存在决定{{c1::社会意识}}。", "", sentence1),
+        _card("quote", "社会意识对社会存在具有{{c1::能动的反作用}}。", "", sentence2),
+        _card(
+            "point", "社会存在和社会意识的关系？（2 点）",
+            "①社会存在决定社会意识 ②社会意识决定社会存在", source_text,
+        ),
+    ]
+
+    def fake_generate(cfg, chunk):
+        return [Card(**{**card.__dict__, "tags": list(card.tags), "fields": dict(card.fields)}) for card in generated], {}
+
+    def fake_audit(cfg, profile, chunk_text, items):
+        results = []
+        for item in items:
+            if item["id"] == "a0":
+                results.append({"id": "a0", "verdict": "fixed", "issues": ["调整到另一原文句"], "fixed": {
+                    "kind": "quote", "front": "社会意识对社会存在具有{{c1::能动的反作用}}。", "back": "",
+                    "evidence": sentence2, "tags": ["修复"],
+                }})
+            elif item["id"] == "a1":
+                results.append({"id": "a1", "verdict": "drop", "issues": ["低价值"]})
+            else:
+                results.append({"id": item["id"], "verdict": "fixed", "issues": ["第二点不是原文"], "fixed": {
+                    "kind": "point", "front": "社会存在和社会意识的关系？（2 点）",
+                    "back": "①社会存在决定社会意识 ②社会意识对社会存在具有能动的反作用",
+                    "evidence": source_text, "tags": ["修复"],
+                }})
+        return results
+
+    monkeypatch.setattr(service, "generate_politics_chunk", fake_generate)
+    monkeypatch.setattr(web_module, "audit_chunk", fake_audit)
+    server = AnkiAutoHTTPServer(("127.0.0.1", 0), root=tmp_path / "app", token=TOKEN, quiet=True)
+    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.03}, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{server.server_port}"
+    try:
+        status, _, body = _request(
+            base, "/api/uploads?filename=audit-all.md", method="POST", data=source_text.encode("utf-8"),
+            headers={**_auth(), "Content-Type": "application/octet-stream"},
+        )
+        assert status == 201
+        upload_id = json.loads(body)["id"]
+        status, _, body = _json(base, "/api/jobs", {
+            "upload_ids": [upload_id], "profile": "politics", "format": "both", "mock": False, "staged_plan": False,
+        })
+        assert status == 202
+        job_id = json.loads(body)["job_id"]
+        deadline = time.time() + 8
+        while time.time() < deadline:
+            snap = json.loads(_json(base, f"/api/jobs/{job_id}")[2])
+            if snap["status"] in ("succeeded", "partial", "failed"):
+                break
+            time.sleep(0.03)
+        assert snap["status"] == "succeeded"
+        assert _json(base, f"/api/jobs/{job_id}/audit", {"force": False})[0] == 202
+        deadline = time.time() + 8
+        while time.time() < deadline:
+            snap = json.loads(_json(base, f"/api/jobs/{job_id}")[2])
+            audit = snap["audit"]
+            if audit["status"] in ("done", "failed"):
+                break
+            time.sleep(0.03)
+        assert audit["status"] == "done", audit
+        by_id = {item["id"]: item for item in audit["items"]}
+        # a0's fix would duplicate a1: it is not an actionable suggestion.
+        assert by_id["a0"]["status"] == "filtered" and "重复" in by_id["a0"]["filter_reason"]
+        assert by_id["a1"]["status"] == "drop_suggested" and by_id["d0"]["status"] == "suggested"
+        assert audit["summary"]["suggested"] == 2 and audit["summary"]["filtered"] == 1
+        # Hidden API attempts are rejected with the filtering reason.
+        status, _, body = _json(base, f"/api/jobs/{job_id}/audit/a0/accept", {})
+        assert status == 409 and "重复" in json.loads(body)["error"]
+        # Explicitly kept item is excluded from bulk acceptance.
+        status, _, body = _json(base, f"/api/jobs/{job_id}/audit/accept-all", {"exclude_ids": ["a1"]})
+        assert status == 200, body
+        first = json.loads(body)
+        assert first["applied"] == 1 and first["result"]["summary"]["accepted"] == 3
+        assert next(i for i in first["audit"]["items"] if i["id"] == "a1")["status"] == "drop_suggested"
+        # Dropping a1 frees the duplicate; previously filtered a0 can now be offered again.
+        status, _, body = _json(base, f"/api/jobs/{job_id}/audit/accept-all", {})
+        second = json.loads(body)
+        assert status == 200 and second["applied"] == 1 and second["result"]["summary"]["accepted"] == 2
+        second_items = {item["id"]: item for item in second["audit"]["items"]}
+        assert second_items["a1"]["status"] == "accepted" and second_items["d0"]["status"] == "accepted"
+        assert second_items["a0"]["status"] == "suggested"
+        status, _, body = _json(base, f"/api/jobs/{job_id}/audit/accept-all", {})
+        third = json.loads(body)
+        assert status == 200 and third["applied"] == 1
+        assert third["audit"]["summary"]["suggested"] == 0 and third["audit"]["summary"]["applied"] == 3
+        assert third["result"]["summary"]["accepted"] == 2
+        outputs = third["result"]["outputs"]
+        status, _, csv_bytes = _request(base, next(i["url"] for i in outputs if i["kind"] == "csv"), headers=_auth())
+        assert status == 200 and "能动的反作用" in csv_bytes.decode("utf-8-sig")
+        status, _, body = _json(base, f"/api/jobs/{job_id}/audit/accept-all", {})
+        assert status == 200 and json.loads(body)["applied"] == 0
     finally:
         server.shutdown()
         server.server_close()

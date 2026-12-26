@@ -1382,3 +1382,14 @@ body {
   .workflow-actions .btn { flex: 1 1 auto; justify-content: center; }
   .card { box-shadow: 0 10px 28px -24px rgba(23, 32, 51, .35); }
 }
+
+/* Audit bulk action */
+.audit-head { align-items: flex-start; }
+.audit-accept-all {
+  margin-left: auto; flex: none; min-height: 38px; padding: 0 15px;
+  border-radius: 11px; white-space: nowrap;
+}
+@media (max-width: 620px) {
+  .audit-head { flex-wrap: wrap; }
+  .audit-accept-all { width: 100%; margin-left: 0; justify-content: center; }
+}

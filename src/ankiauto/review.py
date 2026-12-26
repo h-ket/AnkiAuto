@@ -12,7 +12,7 @@ import json
 from typing import Any
 
 from .llm import LLMError, _extract_json, chat, to_cards
-from .models import Card
+from .models import Card, Drop
 from .profiles import Profile
 from .validate import validate
 from .validate import reason_label
@@ -26,6 +26,7 @@ AUDIT_SYSTEM = """你是思政教材卡片审校员。你会收到一段原文�
 - point：back 必须用 ①②③… 编号列出原文中的全部要点，且每一点文字必须逐字来自原文；front 若写（N 点），N 必须等于编号数量。
 - distinguish：back 写成 "X：原文表述 ｜ Y：原文表述"，冒号后的解释必须逐字来自原文。
 - time：back 给出年份或会议名，必须是原文出现的文字。
+- apply（严格变式卡）：必须保留逐字证据、原文前提与答案锚点，以及明确的变式操作；复核时只给 ok 或 drop，不要用 fixed 改写 apply 卡。
 - evidence：必须是原文中完整的一句或连续多句，逐字复制，不能改写。
 
 【记忆价值审查（质量闸门）】
@@ -68,6 +69,101 @@ def _signature(card: Card) -> tuple:
         card.evidence.strip(),
         tuple(tag.strip() for tag in card.tags if tag.strip()),
     )
+
+
+class AuditAcceptError(ValueError):
+    """A suggested adjustment cannot be safely applied to the current deck."""
+
+
+_REVIEW_METADATA = (
+    "_kp_id", "_kp_topic", "_kp_importance", "_expected_kind",
+    "_variant_of", "_variant_operation", "_variant_basis", "_variant_answer_basis",
+)
+
+
+def _carry_review_fields(original: Card, new_card: Card) -> Card:
+    """Keep source identity and plan/variant provenance through a review fix."""
+    new_card.source, new_card.chunk = original.source, original.chunk
+    for key in _REVIEW_METADATA:
+        if key in original.fields:
+            new_card.fields[key] = original.fields[key]
+    return new_card
+
+
+def apply_audit_action(
+    item: dict[str, Any],
+    ref: dict[str, Any] | None,
+    profile: Profile,
+    accepted: list[Card],
+    dropped: list[Drop],
+) -> tuple[list[Card], list[Drop], str]:
+    """Validate and apply one review action to copies of the deck lists.
+
+    No caller state is mutated. Raises AuditAcceptError when the action is not
+    currently acceptable, so stale/conflicting/safety-blocked suggestions can
+    never partially alter a deck or its downloads.
+    """
+    status = item.get("status")
+    if status not in ("suggested", "drop_suggested"):
+        raise AuditAcceptError("这条建议当前不可采纳（可能已经处理过）")
+    if not isinstance(ref, dict) or ref.get("chunk") is None:
+        raise AuditAcceptError("审校上下文已失效，请重新进行二次校验")
+    original = ref.get("card")
+    if not isinstance(original, Card):
+        raise AuditAcceptError("审校上下文已失效，请重新进行二次校验")
+    new_accepted = list(accepted)
+    new_dropped = list(dropped)
+    if status == "drop_suggested":
+        if ref.get("origin") != "accepted":
+            raise AuditAcceptError("只有当前在牌组中的卡片才能执行移除建议")
+        index = next((i for i, card in enumerate(new_accepted) if card is original), -1)
+        if index < 0:
+            raise AuditAcceptError("原卡片已发生变化，请重新进行二次校验")
+        if len(new_accepted) <= 1:
+            raise AuditAcceptError("不能移除最后一张通过校验的卡片；如需清空请重新生成")
+        removed = new_accepted.pop(index)
+        detail = "；".join(item.get("issues") or [])[:240]
+        reason = "removed after second-pass review" + (f": {detail}" if detail else "")
+        new_dropped.append(Drop(card=removed, reason=reason))
+        return new_accepted, new_dropped, "removed"
+    suggestion = item.get("suggestion")
+    if not isinstance(suggestion, dict):
+        raise AuditAcceptError("建议卡片缺少必填字段")
+    try:
+        parsed = to_cards({"cards": [suggestion]}, profile)
+    except LLMError as exc:
+        raise AuditAcceptError(f"无法解析建议卡片：{exc}") from exc
+    if not parsed:
+        raise AuditAcceptError("建议卡片缺少必填字段")
+    new_card = _carry_review_fields(original, parsed[0])
+    failure = validate(new_card, ref["chunk"], profile)
+    if failure:
+        raise AuditAcceptError(f"调整后的卡片未通过原文校验：{failure}")
+    current_index = next((i for i, card in enumerate(new_accepted) if card is original), -1)
+    if ref.get("origin") == "accepted":
+        if current_index < 0:
+            raise AuditAcceptError("原卡片已发生变化，请重新进行二次校验")
+        exclude = current_index
+    else:
+        exclude = -1
+    dedupe_key = new_card.dedupe_key()
+    for index, existing in enumerate(new_accepted):
+        if index != exclude and existing.dedupe_key() == dedupe_key:
+            raise AuditAcceptError("调整后的卡片与现有卡片重复")
+    if ref.get("origin") == "accepted":
+        new_accepted[current_index] = new_card
+    elif ref.get("origin") == "dropped":
+        drop = ref.get("drop")
+        for index, existing_drop in enumerate(new_dropped):
+            if existing_drop is drop:
+                new_dropped.pop(index)
+                break
+        else:
+            raise AuditAcceptError("原丢弃记录已变化，请重新进行二次校验")
+        new_accepted.append(new_card)
+    else:
+        raise AuditAcceptError("审校上下文已失效，请重新进行二次校验")
+    return new_accepted, new_dropped, "fixed"
 
 
 def _normalize_verdict(raw: Any) -> tuple[str, list[str]]:
@@ -207,8 +303,7 @@ def interpret_audit(
                     {**base, "issues": [*issues, "修正卡片缺少必填字段（如 front）"], "status": "unresolved", "suggestion": None}
                 )
                 continue
-            fixed = parsed[0]
-            fixed.source, fixed.chunk = card.source, card.chunk
+            fixed = _carry_review_fields(card, parsed[0])
             failure = validate(fixed, chunk, profile)
             if failure:
                 unresolved += 1

@@ -71,3 +71,13 @@ def test_retry_channel_and_apply_kind_are_visible_in_web_contracts():
     assert "state.job.plan_selections" in APP_JS
     assert "apply: '变式出题'" in APP_JS
     assert 'apply": "变式出题"' in (ROOT / "src" / "ankiauto" / "constants.py").read_text(encoding="utf-8")
+
+
+def test_audit_ui_filters_unsafe_suggestions_and_exposes_accept_all():
+    assert 'id="auditAcceptAllBtn"' in INDEX_HTML
+    assert "accept-all`" in APP_JS
+    assert "async function acceptAllAuditSuggestions()" in APP_JS
+    assert "exclude_ids: [...state.auditIgnored]" in APP_JS
+    assert "['suggested', 'drop_suggested', 'accepted'].includes(item.status)" in APP_JS
+    assert "条已自动过滤" in APP_JS
+    assert ".audit-accept-all" in APP_CSS

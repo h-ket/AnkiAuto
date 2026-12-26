@@ -1206,8 +1206,8 @@
         accept.dataset.itemId = item.id;
         accept.disabled = state.auditApplying !== null;
         const removing = item.status === 'drop_suggested';
-        accept.textContent = state.auditApplying === item.id
-          ? '正在处理并重新生成…'
+        accept.textContent = state.auditApplying !== null
+          ? (state.auditApplying === item.id ? '正在处理并重新生成…' : '正在处理其他建议…')
           : (removing ? '采纳并移除该卡' : '采纳调整并更新牌组');
         actions.appendChild(accept);
       }
@@ -1241,7 +1241,7 @@
     $('auditTitle').textContent =
       audit.status === 'running' ? '正在二次校验…' : audit.status === 'done' ? '二次校验完成' : '二次校验失败';
     $('auditSubtitle').textContent =
-      '对照原教材逐块复核：依据句、原文填空、要点与答案是否逐字来自原文；模型建议必须再次通过硬校验后才会提供，采纳后自动重建牌组。';
+      '对照原教材逐块复核；只有再次通过原文校验、且当前确实可执行的建议才会列出，无法安全采纳的调整已自动过滤。采纳后自动重建牌组。';
     const progress = $('auditProgress');
     if (audit.status === 'running') {
       progress.classList.remove('hidden');
@@ -1278,17 +1278,30 @@
       };
       addCount('good', '条无需调整', s.confirmed);
       addCount(s.suggested ? 'warn' : '', '条调整/移除建议', s.suggested);
-      addCount(s.unresolved ? 'bad' : '', '条仍存疑', s.unresolved);
+      addCount('', '条已自动过滤', s.filtered);
       if (s.applied) addCount('good', '条已采纳', s.applied);
     }
     const list = $('auditList');
     list.replaceChildren();
+    const allItems = audit.status === 'done' ? (audit.items || []) : [];
+    const items = allItems.filter((item) =>
+      !state.auditIgnored.has(item.id) &&
+      ['suggested', 'drop_suggested', 'accepted'].includes(item.status)
+    );
+    const actionable = items.filter((item) => item.status === 'suggested' || item.status === 'drop_suggested');
+    const acceptAll = $('auditAcceptAllBtn');
+    acceptAll.classList.toggle('hidden', audit.status !== 'done' || actionable.length === 0);
+    acceptAll.disabled = state.auditApplying !== null;
+    acceptAll.textContent = state.auditApplying === '__all__'
+      ? '正在全部采纳并重建…'
+      : `全部采纳（${actionable.length}）`;
     if (audit.status !== 'done') return;
-    const items = (audit.items || []).filter((item) => !state.auditIgnored.has(item.id));
     if (!items.length) {
       const text =
-        (s.suggested || s.unresolved) && state.auditIgnored.size
+        (s.suggested || s.filtered) && state.auditIgnored.size
           ? '审校建议已处理完毕。'
+          : s.filtered
+            ? '无法安全采纳的调整已自动过滤，当前没有需要处理的建议。'
           : '所有被复核的卡片都与原文一致，无需调整。';
       list.appendChild(el('div', 'audit-empty', text));
       return;
@@ -1325,6 +1338,34 @@
   function ignoreAuditSuggestion(itemId) {
     state.auditIgnored.add(itemId);
     renderAudit();
+  }
+
+  async function acceptAllAuditSuggestions() {
+    const job = state.job;
+    if (!job || !job.id || state.auditApplying) return;
+    state.auditApplying = '__all__';
+    renderAudit();
+    try {
+      const data = await api(
+        `/api/jobs/${encodeURIComponent(job.id)}/audit/accept-all`,
+        { method: 'POST', jsonBody: { exclude_ids: [...state.auditIgnored] } }
+      );
+      if (!state.job || state.job.id !== job.id) return;
+      state.job = data.job;
+      state.result = data.result;
+      state.auditApplying = null;
+      renderProgress();
+      renderResults();
+      updateControls();
+      renderAudit();
+      showToast(data.applied
+        ? `已全部采纳 ${data.applied} 条可用建议，并重新生成下载文件`
+        : '当前没有可安全采纳的建议');
+    } catch (err) {
+      state.auditApplying = null;
+      renderAudit();
+      showToast(`无法全部采纳：${err.message}`, true);
+    }
   }
 
   function cardMatches(card) {
@@ -2430,6 +2471,7 @@
       if (button.dataset.auditAction === 'accept') acceptAuditSuggestion(button.dataset.itemId);
       else if (button.dataset.auditAction === 'ignore') ignoreAuditSuggestion(button.dataset.itemId);
     });
+    $('auditAcceptAllBtn').addEventListener('click', acceptAllAuditSuggestions);
     $('cardSearch').addEventListener('input', (event) => {
       state.cardSearch = event.target.value.trim().toLowerCase();
       if (state.result) renderCards(state.result);

@@ -4,6 +4,26 @@ All notable changes to AnkiAuto are recorded here as a personal project history.
 The repository, CLI, and Web share one product version. Annotated version tags
 mark source snapshots; a tag does not imply a GitHub Release.
 
+## AnkiAuto v0.6.0 — 2026-12-26
+
+### Added
+
+- Review suggestions that cannot pass the full acceptance gate are now
+  automatically marked `filtered` with a reason and omitted from the
+  workbench. This includes failed validation/metadata, duplicate collisions,
+  stale review context, and attempts to remove the last accepted card.
+- `POST /api/jobs/<id>/audit/accept-all` and the UI "全部采纳（N）" action apply
+  every currently acceptable suggestion in one transaction, honoring UI
+  exclusions and rebuilding downloads/study map once. Previously filtered
+  suggestions may become actionable after removals free conflicts.
+
+### Changed
+
+- Audit acceptance uses a shared pure gate for single and bulk actions and
+  carries plan/variant metadata into validated fixes.
+- Rebuilt downloads are staged under a short directory and swapped with
+  rollback on failure before deck state is published.
+
 ## AnkiAuto v0.5.1 — 2026-12-25
 
 ### Fixed

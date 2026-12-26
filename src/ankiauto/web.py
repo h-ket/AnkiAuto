@@ -27,18 +27,18 @@ from typing import Any
 from .config import PROVIDER_PRESETS, ConfigError, load_config, update_config_file
 from .constants import KIND_LABELS
 from .export import build_apkg, write_csv
-from .llm import LLMError, MOCK_ENV, to_cards
+from .llm import LLMError, MOCK_ENV
 from .models import Card, Drop
 from .parse import RICH_SUFFIXES, TEXT_SUFFIXES
 from .politics_pipeline import build_study_map, render_study_guide
 from .profiles import PROFILES
-from .review import audit_chunk, interpret_audit
+from .review import AuditAcceptError, apply_audit_action, audit_chunk, interpret_audit
 from .runtime import RunControl
 from .service import (
     BuildError, BuildOutcome, PlanOutcome, build_cards, build_cards_from_plan,
     build_plan, check_ready, planned_outputs, render_plan_markdown,
 )
-from .validate import reason_label, validate
+from .validate import reason_label
 from .zotero import ZoteroClient, ZoteroError
 from .version import API_VERSION, APP_VERSION
 
@@ -824,6 +824,7 @@ class AnkiAutoHTTPServer(ThreadingHTTPServer):
                     "checked": len(immediate),
                     "confirmed": 0,
                     "suggested": 0,
+                    "filtered": 0,
                     "unresolved": unresolved,
                     "applied": 0,
                     "failed_groups": 0,
@@ -857,20 +858,68 @@ class AnkiAutoHTTPServer(ThreadingHTTPServer):
             with job._lock:
                 job.audit["items"].extend(interpreted["items"])
                 job.audit["completed"] = position
-                job.audit["summary"] = {
-                    "checked": confirmed + suggested + unresolved,
-                    "confirmed": confirmed,
-                    "suggested": suggested,
-                    "unresolved": unresolved,
-                    "applied": 0,
-                    "failed_groups": failed_groups,
-                }
+                summary = job.audit["summary"]
+                summary["confirmed"] = confirmed
+                summary["failed_groups"] = failed_groups
+                self._refresh_audit_items_locked(job, confirmed)
 
         with job._lock:
             if job.audit.get("status") == "running":
                 job.audit["status"] = "done"
                 if failed_groups:
                     job.audit["error"] = f"{failed_groups} 个分块的二次校验调用失败：{last_error}"
+            self._refresh_audit_items_locked(job, confirmed)
+
+    def _refresh_audit_items_locked(self, job: Job, confirmed: int | None = None) -> None:
+        """Hide suggestions that cannot currently pass the acceptance gate.
+
+        ``filtered`` entries stay in the audit record for transparency, but
+        are not actionable and are omitted from the workbench list. A later
+        deck change can make a preserved candidate actionable again.
+        """
+        outcome = job.outcome
+        summary = job.audit.get("summary")
+        if outcome is None or not isinstance(summary, dict):
+            return
+        if confirmed is not None:
+            summary["confirmed"] = confirmed
+        for item in job.audit.get("items", []):
+            status = item.get("status")
+            if status == "accepted":
+                continue
+            if status == "unresolved":
+                item["status"] = "filtered"
+                item["filter_reason"] = "没有可安全采纳的调整建议"
+                continue
+            if status == "filtered":
+                candidate = item.get("_review_status")
+                if candidate not in ("suggested", "drop_suggested"):
+                    continue
+            elif status in ("suggested", "drop_suggested"):
+                candidate = status
+                item["_review_status"] = candidate
+            else:
+                continue
+            trial = {**item, "status": candidate}
+            try:
+                apply_audit_action(
+                    trial, job.audit_refs.get(item.get("id")), outcome.profile,
+                    outcome.accepted, outcome.dropped,
+                )
+                item["status"] = candidate
+                item.pop("filter_reason", None)
+            except AuditAcceptError as exc:
+                item["status"] = "filtered"
+                item["filter_reason"] = str(exc)
+        actionable = sum(1 for item in job.audit.get("items", []) if item.get("status") in ("suggested", "drop_suggested"))
+        filtered = sum(1 for item in job.audit.get("items", []) if item.get("status") == "filtered")
+        applied = sum(1 for item in job.audit.get("items", []) if item.get("status") == "accepted")
+        summary["confirmed"] = int(summary.get("confirmed") or 0)
+        summary["suggested"] = actionable
+        summary["filtered"] = filtered
+        summary["unresolved"] = 0
+        summary["applied"] = applied
+        summary["checked"] = summary["confirmed"] + actionable + filtered + applied
 
     def cleanup(self) -> None:
         self.cancel_jobs()
@@ -1122,6 +1171,8 @@ class _Handler(BaseHTTPRequestHandler):
                         self._handle_job_pause(job)
                     elif len(parts) == 4 and parts[3] == "resume":
                         self._handle_job_resume(job)
+                    elif len(parts) == 5 and parts[3] == "audit" and parts[4] == "accept-all":
+                        self._handle_audit_accept_all(job)
                     elif (
                         len(parts) == 6
                         and parts[3] == "audit"
@@ -1737,6 +1788,90 @@ class _Handler(BaseHTTPRequestHandler):
         self.server.start_audit(job)
         self._safe_json(202, {"audit": job.audit_snapshot()})
 
+    def _commit_audit_actions_locked(
+        self, job: Job, outcome: Any, new_accepted: list[Card], new_dropped: list[Drop],
+        changes: list[tuple[dict[str, Any], str]],
+    ) -> dict[str, Any]:
+        """Rebuild downloads atomically, then publish one review transaction."""
+        if job.output_dir is None:
+            raise ApiError(500, "找不到输出目录，无法重新生成牌组")
+        guide_paths = [path for path in outcome.outputs if path.suffix.lower() == ".md"]
+        study_map = None
+        guide_text = ""
+        if outcome.study_map is not None:
+            study_map = build_study_map(
+                outcome.results, new_accepted, [drop for drop in new_dropped if drop.reason != "duplicate card"],
+            )
+            guide_text = render_study_guide(
+                study_map, outcome.deck_name, str(outcome.cfg.get("model", "")),
+            )
+        stage_dir = job.output_dir / f".r-{secrets.token_hex(4)}"
+        stage_dir.mkdir(parents=True, exist_ok=False)
+        pending: list[tuple[Path, Path]] = []
+        backups: list[tuple[Path, Path]] = []
+        replaced: list[Path] = []
+        try:
+            try:
+                for kind, target in planned_outputs(outcome.deck_name, job.format, output_dir=job.output_dir):
+                    staged = stage_dir / target.name
+                    produced = (
+                        write_csv(new_accepted, outcome.profile, staged)
+                        if kind == "csv"
+                        else build_apkg(new_accepted, outcome.profile, outcome.deck_name, staged)
+                    )
+                    pending.append((Path(produced), target))
+                for guide_path in guide_paths:
+                    staged = stage_dir / guide_path.name
+                    staged.write_text(guide_text, encoding="utf-8")
+                    pending.append((staged, guide_path))
+            except OSError as exc:
+                raise ApiError(500, f"重新生成牌组失败：{type(exc).__name__}: {exc}") from exc
+            try:
+                for staged, target in pending:
+                    if target.exists():
+                        backup = stage_dir / f"{target.name}.previous"
+                        os.replace(target, backup)
+                        backups.append((backup, target))
+                    os.replace(staged, target)
+                    replaced.append(target)
+            except OSError as exc:
+                for target in replaced:
+                    try:
+                        target.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                for backup, target in backups:
+                    try:
+                        os.replace(backup, target)
+                    except OSError:
+                        pass
+                raise ApiError(500, f"替换下载文件失败：{exc}") from exc
+        finally:
+            shutil.rmtree(stage_dir, ignore_errors=True)
+        outputs = [target for _, target in pending]
+        outcome.accepted = new_accepted
+        outcome.dropped = new_dropped
+        if study_map is not None:
+            outcome.study_map = study_map
+        outcome.outputs = list(outputs)
+        result_payload = serialize_outcome(job.id, outcome)
+        _append_intermediates(job, result_payload, outputs)
+        job.file_paths = list(outputs)
+        job.result = result_payload
+        job.outputs_meta = job.result["outputs"]
+        job.status = "partial" if outcome.failures else "succeeded"
+        job.phase = "done"
+        job.error = None
+        for item, resolution in changes:
+            item["status"] = "accepted"
+            item["resolution"] = resolution
+        self.server._refresh_audit_items_locked(job)
+        return {
+            "result": job.result,
+            "audit": job.audit_snapshot_locked(),
+            "job": job.snapshot(),
+        }
+
     def _handle_audit_accept(self, job: Job, item_id: str) -> None:
         self._read_json()
         with job._lock:
@@ -1745,123 +1880,64 @@ class _Handler(BaseHTTPRequestHandler):
                 raise ApiError(409, "任务结果尚未生成")
             if job.audit.get("status") == "running":
                 raise ApiError(409, "二次校验仍在进行中，请等它完成后再采纳")
+            self.server._refresh_audit_items_locked(job)
             item = next((entry for entry in job.audit.get("items", []) if entry.get("id") == item_id), None)
             if item is None:
                 raise ApiError(404, "没有找到这条审校建议")
-            verdict = item.get("status")
-            if verdict not in ("suggested", "drop_suggested"):
-                raise ApiError(409, "这条建议当前不可采纳（可能已经处理过）")
-            ref = job.audit_refs.get(item_id)
-            if ref is None or ref.get("chunk") is None:
-                raise ApiError(409, "审校上下文已失效，请重新进行二次校验")
-            new_accepted = list(outcome.accepted)
-            new_dropped = list(outcome.dropped)
-            guide_paths = [path for path in outcome.outputs if path.suffix.lower() == ".md"]
-            resolution = "fixed"
-            if verdict == "drop_suggested":
-                if ref["origin"] != "accepted":
-                    raise ApiError(409, "只有当前在牌组中的卡片才能执行移除建议")
-                index = ref["index"]
-                if not (0 <= index < len(new_accepted)) or new_accepted[index] is not ref["card"]:
-                    raise ApiError(409, "原卡片已发生变化，请重新进行二次校验")
-                if len(new_accepted) <= 1:
-                    raise ApiError(409, "不能移除最后一张通过校验的卡片；如需清空请重新生成")
-                removed = new_accepted.pop(index)
-                detail = "；".join(item.get("issues") or [])[:240]
-                reason = "removed after second-pass review" + (f": {detail}" if detail else "")
-                new_dropped.append(Drop(card=removed, reason=reason))
-                resolution = "removed"
-            else:
-                if not isinstance(item.get("suggestion"), dict):
-                    raise ApiError(409, "建议卡片缺少必填字段")
-                try:
-                    parsed = to_cards({"cards": [item["suggestion"]]}, outcome.profile)
-                except LLMError as exc:
-                    raise ApiError(409, f"无法解析建议卡片：{exc}") from exc
-                if not parsed:
-                    raise ApiError(409, "建议卡片缺少必填字段")
-                new_card = parsed[0]
-                original: Card = ref["card"]
-                new_card.source, new_card.chunk = original.source, original.chunk
-                for key in (
-                    "_kp_id", "_kp_topic", "_kp_importance", "_expected_kind",
-                    "_variant_of", "_variant_operation", "_variant_basis", "_variant_answer_basis",
-                ):
-                    if key in original.fields:
-                        new_card.fields[key] = original.fields[key]
-                failure = validate(new_card, ref["chunk"], outcome.profile)
-                if failure:
-                    raise ApiError(409, f"调整后的卡片未通过原文校验：{failure}")
-                dedupe_key = new_card.dedupe_key()
-                exclude = ref["index"] if ref["origin"] == "accepted" else -1
-                for index, existing in enumerate(outcome.accepted):
-                    if index != exclude and existing.dedupe_key() == dedupe_key:
-                        raise ApiError(409, "调整后的卡片与现有卡片重复")
-                if ref["origin"] == "accepted":
-                    new_accepted[ref["index"]] = new_card
-                else:
-                    drop = ref.get("drop")
-                    for index, existing_drop in enumerate(new_dropped):
-                        if existing_drop is drop:
-                            new_dropped.pop(index)
-                            break
-                    else:
-                        raise ApiError(409, "原丢弃记录已变化，请重新进行二次校验")
-                    new_accepted.append(new_card)
-
-            if job.output_dir is None:
-                raise ApiError(500, "找不到输出目录，无法重新生成牌组")
+            if item.get("status") not in ("suggested", "drop_suggested"):
+                detail = item.get("filter_reason")
+                raise ApiError(409, detail or "这条建议当前不可采纳（可能已经处理过）")
             try:
-                outputs: list[Path] = []
-                for kind, target in planned_outputs(outcome.deck_name, job.format, output_dir=job.output_dir):
-                    if kind == "csv":
-                        outputs.append(write_csv(new_accepted, outcome.profile, target))
-                    else:
-                        outputs.append(build_apkg(new_accepted, outcome.profile, outcome.deck_name, target))
-            except OSError as exc:
-                raise ApiError(500, f"重新生成牌组失败：{exc}") from exc
-            outputs.extend(guide_paths)
-            if outcome.study_map is not None:
-                outcome.study_map = build_study_map(
-                    outcome.results,
-                    new_accepted,
-                    [drop for drop in new_dropped if drop.reason != "duplicate card"],
+                new_accepted, new_dropped, resolution = apply_audit_action(
+                    item, job.audit_refs.get(item_id), outcome.profile,
+                    outcome.accepted, outcome.dropped,
                 )
-                if guide_paths:
-                    try:
-                        guide_paths[0].write_text(
-                            render_study_guide(
-                                outcome.study_map, outcome.deck_name, str(outcome.cfg.get("model", ""))
-                            ),
-                            encoding="utf-8",
-                        )
-                    except OSError:
-                        pass
+            except AuditAcceptError as exc:
+                self.server._refresh_audit_items_locked(job)
+                raise ApiError(409, str(exc)) from exc
+            payload = self._commit_audit_actions_locked(
+                job, outcome, new_accepted, new_dropped, [(item, resolution)],
+            )
+            payload["applied"] = 1
+        self._safe_json(200, payload)
 
-            outcome.accepted = new_accepted
-            outcome.dropped = new_dropped
-            base_outputs = list(outputs)
-            result_payload = serialize_outcome(job.id, outcome)
-            _append_intermediates(job, result_payload, outputs)
-            outcome.outputs = base_outputs
-            job.file_paths = list(outputs)
-            job.result = result_payload
-            job.outputs_meta = job.result["outputs"]
-            job.status = "partial" if outcome.failures else "succeeded"
-            job.phase = "done"
-            job.error = None
-            item["status"] = "accepted"
-            item["resolution"] = resolution
-            summary = job.audit.get("summary")
-            if isinstance(summary, dict):
-                summary["applied"] = sum(
-                    1 for entry in job.audit.get("items", []) if entry.get("status") == "accepted"
-                )
-            payload = {
-                "result": job.result,
-                "audit": job.audit_snapshot_locked(),
-                "job": job.snapshot(),
-            }
+    def _handle_audit_accept_all(self, job: Job) -> None:
+        data = self._read_json()
+        exclude_raw = data.get("exclude_ids", [])
+        if not isinstance(exclude_raw, list) or any(not isinstance(value, str) for value in exclude_raw):
+            raise ApiError(400, "exclude_ids 必须是字符串数组")
+        excluded = set(exclude_raw[:10000])
+        with job._lock:
+            outcome = job.outcome
+            if outcome is None or job.result is None:
+                raise ApiError(409, "任务结果尚未生成")
+            if job.audit.get("status") == "running":
+                raise ApiError(409, "二次校验仍在进行中，请等它完成后再采纳")
+            self.server._refresh_audit_items_locked(job)
+            accepted = list(outcome.accepted)
+            dropped = list(outcome.dropped)
+            changes: list[tuple[dict[str, Any], str]] = []
+            for item in job.audit.get("items", []):
+                if item.get("id") in excluded or item.get("status") not in ("suggested", "drop_suggested"):
+                    continue
+                try:
+                    accepted, dropped, resolution = apply_audit_action(
+                        item, job.audit_refs.get(item.get("id")), outcome.profile, accepted, dropped,
+                    )
+                    changes.append((item, resolution))
+                except AuditAcceptError as exc:
+                    item["status"] = "filtered"
+                    item["filter_reason"] = str(exc)
+            if changes:
+                payload = self._commit_audit_actions_locked(job, outcome, accepted, dropped, changes)
+            else:
+                self.server._refresh_audit_items_locked(job)
+                payload = {
+                    "result": job.result,
+                    "audit": job.audit_snapshot_locked(),
+                    "job": job.snapshot(),
+                }
+            payload["applied"] = len(changes)
         self._safe_json(200, payload)
 
     # -- Zotero import (read-only local API) -------------------------------- #
